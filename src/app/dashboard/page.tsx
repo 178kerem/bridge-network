@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   BookOpen,
@@ -56,6 +56,13 @@ export default function StudentDashboardPage() {
     return subscribeDatabase(loadQuestions);
   }, []);
 
+  // Dynamically derive active/scheduled live sessions directly from the database!
+  const activeSessions = useMemo(() => {
+    return questions
+      .filter((q) => q.status === "in_session" || q.status === "matched")
+      .slice(0, 4);
+  }, [questions]);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -77,8 +84,8 @@ export default function StudentDashboardPage() {
           <p className="text-xs text-slate-600">
             {t(
               lang,
-              "Öğrenci ad-soyadı hiçbir alanda açık olarak gösterilmez; tüm sorular STD-XX anonim kodlarıyla takip edilir. Canlı ders odası %100 reklamsızdır.",
-              "Student real names are never displayed publicly; all questions are tracked via anonymous STD-XX codes. Live tutoring rooms remain 100% ad-free."
+              "Her sorunun kendine özel bağımsız beyaz tahtası vardır. Öğrenci ad-soyadı hiçbir alanda açık olarak gösterilmez; tüm sorular STD-XX anonim kodlarıyla takip edilir.",
+              "Every question has its own independent persistent whiteboard. Student real names are never displayed publicly; all records use anonymous STD-XX codes."
             )}
           </p>
         </div>
@@ -103,7 +110,6 @@ export default function StudentDashboardPage() {
 
       {/* Main Layout */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Primary Learning & Upload Column */}
         <div className="lg:col-span-8 space-y-6">
           <div className="wf-only w-full items-center justify-between rounded border-2 border-slate-900 bg-slate-100 px-3 py-1.5 font-mono text-[11px] font-bold text-slate-900">
             <span>PRIMARY LEARNING WORKSPACE (FOCUS ZONE • ZERO ADS)</span>
@@ -112,65 +118,88 @@ export default function StudentDashboardPage() {
 
           <QuestionUploadForm onCreated={loadQuestions} />
 
-          {/* Upcoming Small-Group Live Sessions */}
+          {/* Dynamic Small-Group Live Sessions from DB */}
           <div className="wf-card rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <CalendarClock className="h-4 w-4 text-teal-700" />
                 {t(
                   lang,
-                  "Küçük Grup Canlı Oturumları (1 Mentor : 2–3 Anonim Öğrenci)",
-                  "Small-Group Live Sessions (1 Tutor : 2–3 Anonymized Students)"
+                  "Aktif & Planlı Küçük Grup Canlı Oturumları (Veritabanından Canlı)",
+                  "Active & Scheduled Small-Group Live Sessions (Live from DB)"
                 )}
               </h2>
-              <span className="text-[11px] font-semibold text-slate-500">45 min / session</span>
+              <span className="text-[11px] font-semibold text-slate-500">
+                {activeSessions.length} {t(lang, "oturum", "sessions")}
+              </span>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-semibold">
-                  <span className="rounded bg-teal-700 px-2 py-0.5 text-white">
-                    {t(lang, "Şimdi Canlı", "Live Now")}
-                  </span>
-                  <span className="text-slate-600">Interactive Graph Board</span>
-                </div>
-                <div className="text-xs font-bold text-slate-900">
-                  {t(lang, "Polinomlarda Bölme & Kalan Teoremi", "Polynomial Division & Remainder Theorem")}
-                </div>
-                <div className="text-[11px] text-slate-600">
-                  Mentor: Kerem Anıl Kol • STD-01, STD-05 (2/3)
-                </div>
-                <Link
-                  href="/room?questionId=1"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-                >
-                  <Video className="h-3.5 w-3.5" />
-                  {t(lang, "Reklamsız Odaya Katıl", "Join Ad-Free Live Room")}
-                </Link>
+            {activeSessions.length === 0 ? (
+              <p className="py-4 text-center text-xs text-slate-500">
+                {t(
+                  lang,
+                  "Şu an aktif eşleştirilmiş oturum yok. Mentor Panosundan bir soru üstlenildiğinde burada otomatik görünür.",
+                  "No matched sessions yet. Once a tutor claims a question on the Tutor Board, it appears here automatically."
+                )}
+              </p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {activeSessions.map((session) => {
+                  const isLive = session.status === "in_session";
+                  return (
+                    <div
+                      key={session.id}
+                      className={`rounded-xl border p-3.5 space-y-2 ${
+                        isLive
+                          ? "border-teal-200 bg-teal-50/40"
+                          : "border-slate-200 bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-semibold">
+                        <span
+                          className={`rounded px-2 py-0.5 ${
+                            isLive
+                              ? "bg-teal-700 text-white"
+                              : "bg-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {isLive
+                            ? t(lang, "Şimdi Canlı", "Live Now")
+                            : t(lang, "Mentor Atandı", "Tutor Matched")}
+                        </span>
+                        <span className="font-mono text-slate-600">
+                          #{session.id} • {session.student_code}
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-slate-900 line-clamp-2">
+                        {session.title}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        Mentor: {session.assigned_tutor ?? "Atanıyor"} •{" "}
+                        {TOPIC_LABELS[session.topic]?.[lang]}
+                      </div>
+                      <Link
+                        href={`/room?questionId=${session.id}`}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                          isLive
+                            ? "bg-slate-900 text-white hover:bg-slate-800"
+                            : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                        }`}
+                      >
+                        {isLive ? (
+                          <Video className="h-3.5 w-3.5" />
+                        ) : (
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        )}
+                        {isLive
+                          ? t(lang, "Bu Sorunun Tahtasına Gir", "Open Question Board")
+                          : t(lang, "Tahtada Önizle", "Preview Question Board")}
+                      </Link>
+                    </div>
+                  );
+                })}
               </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
-                <div className="flex items-center justify-between text-[11px] font-semibold">
-                  <span className="rounded bg-slate-200 px-2 py-0.5 text-slate-700">
-                    {t(lang, "Planlı • 19:00", "Scheduled • 19:00")}
-                  </span>
-                  <span className="text-slate-600">Hint-First Protocol</span>
-                </div>
-                <div className="text-xs font-bold text-slate-900">
-                  {t(lang, "Bileşke & Ters Fonksiyon Soru Çözümü", "Composite & Inverse Function Workshop")}
-                </div>
-                <div className="text-[11px] text-slate-600">
-                  Mentor: Ayça Gökmen • STD-02, STD-04 (2/3)
-                </div>
-                <Link
-                  href="/room?questionId=2"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  {t(lang, "Oda Önizlemesi", "Preview Live Room")}
-                </Link>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Anonymized Live Question Pool */}
@@ -185,7 +214,7 @@ export default function StudentDashboardPage() {
             </div>
 
             <div className="space-y-3">
-              {questions.slice(0, 6).map((q) => (
+              {questions.map((q) => (
                 <div
                   key={q.id}
                   className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center"
@@ -211,7 +240,7 @@ export default function StudentDashboardPage() {
                       </span>
                     </div>
                     <div className="truncate text-xs font-bold text-slate-900">
-                      {q.title}
+                      #{q.id} — {q.title}
                     </div>
                     <p className="line-clamp-2 text-[11px] text-slate-600">
                       <strong className="text-slate-700">
@@ -236,7 +265,7 @@ export default function StudentDashboardPage() {
           </div>
         </div>
 
-        {/* Side Rail: Privacy Notice + Clearly Scoped Phase 2 Sustainability Preview */}
+        {/* Side Rail */}
         <aside className="lg:col-span-4 space-y-4">
           <div className="wf-card rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
@@ -246,7 +275,7 @@ export default function StudentDashboardPage() {
             <ul className="space-y-1.5 text-[11px] text-emerald-900 leading-relaxed">
               <li>• {t(lang, "Öğrenci ve veli ad-soyadları ekranda asla açık yayınlanmaz.", "Student and guardian real names are never displayed publicly.")}</li>
               <li>• {t(lang, "Tüm etkileşimler 1 Mentor : 2–3 Öğrenci küçük grup formatındadır.", "All sessions run in moderated 1 Tutor : 2–3 Student groups.")}</li>
-              <li>• {t(lang, "Kişisel telefon veya sosyal medya paylaşımı kesinlikle yasaktır.", "Personal phone or social media exchange is strictly prohibited.")}</li>
+              <li>• {t(lang, "Kişisel telefon veya sosyal medya paylaşımı otomatik engellenir.", "Personal phone or social media sharing is automatically blocked.")}</li>
             </ul>
           </div>
 

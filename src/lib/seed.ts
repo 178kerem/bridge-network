@@ -602,8 +602,9 @@ const SEED_SATISFACTION: SatisfactionResponse[] = [
 
 export function createInitialDatabase(): DatabaseState {
   return {
-    version: 2,
+    version: 3,
     questions: SEED_QUESTIONS,
+    question_boards: {},
     wallet_transactions: SEED_WALLET_TRANSACTIONS,
     parental_consents: SEED_CONSENTS,
     assessments: SEED_ASSESSMENTS,

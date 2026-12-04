@@ -42,42 +42,24 @@ import {
   type LivePacket,
   type RoomParticipant,
 } from "@/lib/liveSync";
-import {
-  clearSavedRoomSession,
-  dbStore,
-  loadSavedRoomSession,
-  sanitizeStudentCode,
-  saveRoomSession,
-  subscribeDatabase,
-} from "@/lib/store";
+import { dbStore, sanitizeStudentCode, subscribeDatabase } from "@/lib/store";
 import type { QuestionItem } from "@/types";
 
-const DEFAULT_CHAT: LiveChatMessage[] = [
-  {
-    id: "sys-1",
-    senderCode: "Mentor",
-    senderRole: "tutor",
-    text: "Hoş geldiniz! Önce soruda nerede takıldığını inceleyip ilk ipucuyla başlayalım.",
-    isHint: true,
-    timestamp: "19:00",
-  },
-];
-
 function LiveRoomContent() {
-  const { lang } = useAppContext();
+  const { lang, cloudStatus } = useAppContext();
   const searchParams = useSearchParams();
   const urlQuestionId = Number(searchParams.get("questionId") ?? "0");
   const urlRoom = searchParams.get("room") ?? "";
   const urlRole = searchParams.get("role") === "student" ? "student" : "tutor";
 
-  // Question & Board state (hydrated from localStorage so refresh NEVER loses drawings!)
+  // Questions & Per-Question Whiteboard State
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [remoteQuestion, setRemoteQuestion] = useState<QuestionItem | null>(null);
   const [selectedId, setSelectedId] = useState<number>(urlQuestionId || 1);
   const [boardSnapshot, setBoardSnapshot] = useState<BoardSnapshot>(
     INITIAL_BOARD_SNAPSHOT
   );
-  const [hydrated, setHydrated] = useState(false);
+  const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
 
   // Real-time Multi-User Live Classroom state
   const [role, setRole] = useState<"tutor" | "student">(urlRole);
@@ -100,9 +82,7 @@ function LiveRoomContent() {
   // Embedded Privacy-First Voice Room
   const [voiceOpen, setVoiceOpen] = useState(false);
 
-  // Live Hint-First Safe Chat
-  const [chatMessages, setChatMessages] =
-    useState<LiveChatMessage[]>(DEFAULT_CHAT);
+  // Chat input
   const [chatInput, setChatInput] = useState("");
   const [sendAsHint, setSendAsHint] = useState(false);
   const [safetyBlockWarning, setSafetyBlockWarning] = useState("");
@@ -118,7 +98,7 @@ function LiveRoomContent() {
   });
   const [completedBanner, setCompletedBanner] = useState("");
 
-  // Refs for latest state inside WebRTC/BroadcastChannel callbacks
+  // Refs for latest state inside real-time callbacks
   const transportRef = useRef<LiveRoomTransport | null>(null);
   const snapshotRef = useRef(boardSnapshot);
   const selectedIdRef = useRef(selectedId);
@@ -147,89 +127,65 @@ function LiveRoomContent() {
     chatRef.current = chatMessages;
   }, [chatMessages]);
 
-  // Load questions from persistent client DB
+  // Sync URL ?questionId= changes (e.g., clicking "Tahtada Aç" from Dashboard or Tutor Board)
   useEffect(() => {
-    const load = () => {
-      const list = dbStore.listQuestions();
-      setQuestions(list);
-      if (list.length > 0 && !urlQuestionId && !list.some((q) => q.id === selectedIdRef.current)) {
-        setSelectedId(list[0].id);
-      }
-    };
-    load();
-    return subscribeDatabase(load);
+    if (urlQuestionId > 0) {
+      setSelectedId(urlQuestionId);
+    }
   }, [urlQuestionId]);
 
-  // Hydrate persisted whiteboard & session on mount + auto-join invite links!
+  // Load questions + reactive updates from DB (including Supabase Realtime updates!)
   useEffect(() => {
-    const saved = loadSavedRoomSession();
+    const syncFromDb = () => {
+      const list = dbStore.listQuestions();
+      setQuestions(list);
+      const targetId =
+        urlQuestionId > 0
+          ? urlQuestionId
+          : list.some((q) => q.id === selectedIdRef.current)
+          ? selectedIdRef.current
+          : list[0]?.id ?? 1;
 
-    if (urlRoom) {
-      // Opened via invite link (?room=KOPRU-XXXX&role=student) -> Auto-join immediately!
+      if (targetId !== selectedIdRef.current && urlQuestionId > 0) {
+        setSelectedId(targetId);
+      }
+
+      // If connected to Supabase Realtime and NOT in local solo edit, refresh this question's board
+      if (cloudStatus === "connected") {
+        const qObj = list.find((q) => q.id === targetId) ?? null;
+        const stored = dbStore.getQuestionBoard(targetId, qObj);
+        setBoardSnapshot(stored.snapshot);
+        setChatMessages(stored.chat);
+      }
+    };
+
+    syncFromDb();
+    return subscribeDatabase(syncFromDb);
+  }, [urlQuestionId, cloudStatus]);
+
+  // Load the DEDICATED whiteboard & chat whenever selectedId changes!
+  useEffect(() => {
+    const qList = dbStore.listQuestions();
+    const qObj = qList.find((q) => q.id === selectedId) ?? remoteQuestion ?? null;
+    const stored = dbStore.getQuestionBoard(selectedId, qObj);
+    setBoardSnapshot(stored.snapshot);
+    setChatMessages(stored.chat);
+    setCompletedBanner("");
+  }, [selectedId, remoteQuestion]);
+
+  // Auto-join ONLY when opened via an explicit invite link (?room=KOPRU-XXXX&role=student)
+  useEffect(() => {
+    if (urlRoom && !autoJoinedRef.current) {
+      autoJoinedRef.current = true;
       const normalized = normalizeRoomCode(urlRoom);
       setRoomCodeInput(normalized);
       setRole(urlRole);
-      if (urlQuestionId) setSelectedId(urlQuestionId);
-      setHydrated(true);
-      if (!autoJoinedRef.current) {
-        autoJoinedRef.current = true;
-        setTimeout(() => {
-          void startLiveSession(urlRole, normalized, "STD-01");
-        }, 100);
-      }
-      return;
+      setTimeout(() => {
+        void startLiveSession(urlRole, normalized, "STD-01");
+      }, 120);
     }
-
-    if (saved) {
-      if (saved.snapshot) {
-        setBoardSnapshot(saved.snapshot as BoardSnapshot);
-      }
-      if (Array.isArray(saved.chat) && saved.chat.length > 0) {
-        setChatMessages(saved.chat as LiveChatMessage[]);
-      }
-      if (!urlQuestionId && saved.selectedQuestionId) {
-        setSelectedId(saved.selectedQuestionId);
-      }
-      if (saved.studentCode) {
-        setStudentCodeInput(saved.studentCode);
-      }
-      if (saved.roomCode && !autoJoinedRef.current) {
-        autoJoinedRef.current = true;
-        setRoomCodeInput(saved.roomCode);
-        setRole(saved.role);
-        setTimeout(() => {
-          void startLiveSession(saved.role, saved.roomCode, saved.studentCode);
-        }, 120);
-      }
-    }
-    setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Auto-save whiteboard, chat, and active room state to localStorage (only for Tutor/solo so student tabs don't overwrite host's saved room role!)
-  useEffect(() => {
-    if (!hydrated) return;
-    if (urlRoom && urlRole === "student") return;
-    saveRoomSession({
-      roomCode: activeRoomCode,
-      role,
-      studentCode: studentCodeInput,
-      selectedQuestionId: selectedId,
-      snapshot: boardSnapshot,
-      chat: chatMessages,
-      updatedAt: new Date().toISOString(),
-    });
-  }, [
-    hydrated,
-    urlRoom,
-    urlRole,
-    activeRoomCode,
-    role,
-    studentCodeInput,
-    selectedId,
-    boardSnapshot,
-    chatMessages,
-  ]);
+  }, [urlRoom, urlRole]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -362,9 +318,9 @@ function LiveRoomContent() {
         }
 
         if (packet.type === "full_state") {
-          setBoardSnapshot(packet.snapshot);
           setSelectedId(packet.questionId);
           if (packet.question) setRemoteQuestion(packet.question);
+          setBoardSnapshot(packet.snapshot);
           setAllowStudentDraw(packet.allowStudentDraw);
           setParticipants(packet.participants);
           setChatMessages(packet.chat);
@@ -379,6 +335,11 @@ function LiveRoomContent() {
 
         if (packet.type === "board_patch") {
           setBoardSnapshot(packet.snapshot);
+          dbStore.saveQuestionBoard(
+            selectedIdRef.current,
+            packet.snapshot,
+            chatRef.current
+          );
           return;
         }
 
@@ -394,11 +355,16 @@ function LiveRoomContent() {
         }
 
         if (packet.type === "chat_message") {
-          setChatMessages((prev) =>
-            prev.some((m) => m.id === packet.message.id)
-              ? prev
-              : [...prev, packet.message]
-          );
+          setChatMessages((prev) => {
+            if (prev.some((m) => m.id === packet.message.id)) return prev;
+            const nextChat = [...prev, packet.message];
+            dbStore.saveQuestionBoard(
+              selectedIdRef.current,
+              snapshotRef.current,
+              nextChat
+            );
+            return nextChat;
+          });
           return;
         }
 
@@ -429,11 +395,12 @@ function LiveRoomContent() {
     setParticipants([]);
     setVoiceOpen(false);
     setLiveStatusNote("");
-    clearSavedRoomSession();
   };
 
+  // Every edit persists specifically to THIS question's dedicated DB board!
   const handleBoardChange = (next: BoardSnapshot) => {
     setBoardSnapshot(next);
+    dbStore.saveQuestionBoard(selectedId, next, chatMessages);
     if (liveStatus === "connected") {
       transportRef.current?.sendToPeers({
         type: "board_patch",
@@ -446,11 +413,20 @@ function LiveRoomContent() {
   const handleSelectQuestion = (nextId: number) => {
     setSelectedId(nextId);
     const nextQ = questions.find((q) => q.id === nextId) ?? null;
+    const stored = dbStore.getQuestionBoard(nextId, nextQ);
+    setBoardSnapshot(stored.snapshot);
+    setChatMessages(stored.chat);
+
     if (liveStatus === "connected" && role === "tutor") {
       transportRef.current?.sendToPeers({
         type: "question_change",
         questionId: nextId,
         question: nextQ,
+      });
+      transportRef.current?.sendToPeers({
+        type: "board_patch",
+        packetId: `${Date.now()}-qswitch`,
+        snapshot: stored.snapshot,
       });
     }
   };
@@ -505,8 +481,11 @@ function LiveRoomContent() {
       ).padStart(2, "0")}`,
     };
 
-    setChatMessages((prev) => [...prev, msg]);
+    const nextChat = [...chatMessages, msg];
+    setChatMessages(nextChat);
     setChatInput("");
+    dbStore.saveQuestionBoard(selectedId, boardSnapshot, nextChat);
+
     if (liveStatus === "connected") {
       transportRef.current?.sendToPeers({
         type: "chat_message",
@@ -553,7 +532,7 @@ function LiveRoomContent() {
     );
   };
 
-  const voiceRoomSlug = `KopruAgiGLB300-${(activeRoomCode || "KOPRU-DEMO").replace(/[^A-Z0-9]/g, "")}`;
+  const voiceRoomSlug = `KopruAgiGLB300-${(activeRoomCode || `Q${selectedId}`).replace(/[^A-Z0-9]/g, "")}`;
   const jitsiEmbedUrl = `https://meet.ffmuc.net/${voiceRoomSlug}#config.prejoinPageEnabled=false&config.startWithVideoMuted=true&config.disableDeepLinking=true&userInfo.displayName=%22${encodeURIComponent(
     displayCode
   )}%22`;
@@ -562,16 +541,17 @@ function LiveRoomContent() {
 
   return (
     <div className="space-y-4">
-      {/* Ad-Free & Child Safety Sanctuary Header */}
+      {/* Ad-Free & Per-Question DB Status Header */}
       <div className="wf-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/70 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-xs font-bold text-white">
             <ShieldCheck className="h-3.5 w-3.5" />
             {t(lang, "%100 REKLAMSIZ CANLI DERS ODASI", "100% AD-FREE LIVE CLASSROOM")}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-teal-900 border border-teal-200">
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-teal-900 border border-teal-200">
             <Database className="h-3 w-3 text-teal-700" />
-            {t(lang, "Otomatik Kayıt Aktif", "Auto-Saved to Browser DB")}
+            {t(lang, `Soru #${selectedId} Özel Tahtası`, `Question #${selectedId} Dedicated Board`)}{" "}
+            • {cloudStatus === "connected" ? "Supabase Cloud" : "Local DB"}
           </span>
         </div>
 
@@ -618,8 +598,8 @@ function LiveRoomContent() {
             <span className="text-xs font-bold text-slate-900">
               {t(
                 lang,
-                "Gerçek Zamanlı Çok Kullanıcılı Canlı Ders",
-                "Real-Time Multi-User Live Lesson"
+                `Soru #${selectedId} için Gerçek Zamanlı Canlı Ders`,
+                `Real-Time Live Lesson for Question #${selectedId}`
               )}
             </span>
             {liveStatus === "connected" && (
@@ -801,7 +781,7 @@ function LiveRoomContent() {
 
       {/* Main 3-Column Ergonomic Studio Layout */}
       <div className="grid gap-4 xl:grid-cols-12">
-        {/* Left: Pinned Anonymized Question (3 cols) */}
+        {/* Left: Pinned Anonymized Question */}
         <div className="xl:col-span-3 space-y-3">
           <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
@@ -858,18 +838,18 @@ function LiveRoomContent() {
           </div>
         </div>
 
-        {/* Center: Real-Time Collaborative Math Whiteboard (6 cols) */}
+        {/* Center: Per-Question Collaborative Math Whiteboard */}
         <div className="xl:col-span-6">
           <MathWhiteboard
             snapshot={boardSnapshot}
             onSnapshotChange={handleBoardChange}
             canEdit={canEditBoard}
             authorCode={displayCode}
-            isLiveSynced={liveStatus === "connected"}
+            isLiveSynced={liveStatus === "connected" || cloudStatus === "connected"}
           />
         </div>
 
-        {/* Right: Hint-First Protocol + Safe P2P Live Chat (3 cols) */}
+        {/* Right: Safe Hint-First Chat & Protocol */}
         <div className="xl:col-span-3 space-y-3">
           <div className="wf-card flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between">

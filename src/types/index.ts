@@ -101,9 +101,17 @@ export interface SurveyTopic {
   is_pilot_focus: number;
 }
 
+export interface QuestionBoardRecord {
+  question_id: number;
+  snapshot_json: unknown;
+  chat_json: unknown[];
+  updated_at: string;
+}
+
 export interface DatabaseState {
   version: number;
   questions: QuestionItem[];
+  question_boards: Record<string, QuestionBoardRecord>;
   wallet_transactions: WalletTransaction[];
   parental_consents: ParentalConsent[];
   assessments: AssessmentSubmission[];

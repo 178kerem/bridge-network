@@ -2,6 +2,12 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 import type { Language } from "@/types";
+import {
+  dbStore,
+  getCloudSyncInfo,
+  subscribeDatabase,
+  type CloudSyncStatus,
+} from "@/lib/store";
 
 interface AppContextValue {
   lang: Language;
@@ -10,6 +16,9 @@ interface AppContextValue {
   wireframeMode: boolean;
   setWireframeMode: (enabled: boolean) => void;
   toggleWireframeMode: () => void;
+  cloudStatus: CloudSyncStatus;
+  cloudError: string;
+  reconnectCloud: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -17,6 +26,8 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLang] = useState<Language>("tr");
   const [wireframeMode, setWireframeMode] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>("local");
+  const [cloudError, setCloudError] = useState("");
 
   useEffect(() => {
     const savedLang = window.localStorage.getItem("kopru_lang");
@@ -27,6 +38,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (savedWf === "true") {
       setWireframeMode(true);
     }
+
+    const syncInfo = () => {
+      const info = getCloudSyncInfo();
+      setCloudStatus(info.status);
+      setCloudError(info.error);
+    };
+
+    const unsub = subscribeDatabase(syncInfo);
+    void dbStore.initCloudSync().then(syncInfo);
+    return unsub;
   }, []);
 
   useEffect(() => {
@@ -39,6 +60,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.dataset.wireframe = wireframeMode ? "true" : "false";
   }, [wireframeMode]);
 
+  const reconnectCloud = async () => {
+    await dbStore.initCloudSync(true);
+    const info = getCloudSyncInfo();
+    setCloudStatus(info.status);
+    setCloudError(info.error);
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -48,6 +76,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         wireframeMode,
         setWireframeMode,
         toggleWireframeMode: () => setWireframeMode((prev) => !prev),
+        cloudStatus,
+        cloudError,
+        reconnectCloud,
       }}
     >
       {children}

@@ -6,6 +6,7 @@ import type {
   DatabaseState,
   DifficultyLevel,
   ParentalConsent,
+  QuestionBoardRecord,
   QuestionItem,
   QuestionStatus,
   SatisfactionResponse,
@@ -14,13 +15,28 @@ import type {
   TopicKey,
   WalletTransaction,
 } from "@/types";
+import type { BoardSnapshot, LiveChatMessage } from "./liveSync";
+import {
+  createDefaultBoardForQuestion,
+  createDefaultChatForQuestion,
+} from "./boardDefaults";
 import { createInitialDatabase, createMathQuestionSvg } from "./seed";
+import { getSupabaseClient, getSupabaseConfig } from "./supabase";
 
-const STORAGE_KEY = "kopru_agi_db_v2";
+const STORAGE_KEY = "kopru_agi_db_v3";
 const CHANGE_EVENT = "kopru_agi_db_changed";
 
+export type CloudSyncStatus = "local" | "connecting" | "connected" | "error";
+
+let currentCloudStatus: CloudSyncStatus = "local";
+let currentCloudError = "";
+let realtimeCleanup: (() => void) | null = null;
+let cloudInitialized = false;
+
 function isBrowser(): boolean {
-  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+  return (
+    typeof window !== "undefined" && typeof window.localStorage !== "undefined"
+  );
 }
 
 function readState(): DatabaseState {
@@ -35,12 +51,15 @@ function readState(): DatabaseState {
       return seeded;
     }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    if (parsed.version !== 2 || !Array.isArray(parsed.questions)) {
+    if (parsed.version !== 3 || !Array.isArray(parsed.questions)) {
       const seeded = createInitialDatabase();
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
     }
-    return parsed as DatabaseState;
+    return {
+      ...parsed,
+      question_boards: parsed.question_boards ?? {},
+    } as DatabaseState;
   } catch {
     return createInitialDatabase();
   }
@@ -56,41 +75,9 @@ function writeState(next: DatabaseState): void {
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
-export interface SavedRoomSession {
-  roomCode: string;
-  role: "tutor" | "student";
-  studentCode: string;
-  selectedQuestionId: number;
-  snapshot: unknown;
-  chat: unknown[];
-  updatedAt: string;
-}
-
-const ROOM_SESSION_KEY = "kopru_agi_room_session_v2";
-
-export function loadSavedRoomSession(): SavedRoomSession | null {
-  if (!isBrowser()) return null;
-  try {
-    const raw = window.localStorage.getItem(ROOM_SESSION_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as SavedRoomSession;
-  } catch {
-    return null;
-  }
-}
-
-export function saveRoomSession(session: SavedRoomSession): void {
+function emitChange(): void {
   if (!isBrowser()) return;
-  try {
-    window.localStorage.setItem(ROOM_SESSION_KEY, JSON.stringify(session));
-  } catch {
-    // Ignore quota errors
-  }
-}
-
-export function clearSavedRoomSession(): void {
-  if (!isBrowser()) return;
-  window.localStorage.removeItem(ROOM_SESSION_KEY);
+  window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
 export function subscribeDatabase(listener: () => void): () => void {
@@ -101,6 +88,18 @@ export function subscribeDatabase(listener: () => void): () => void {
   return () => {
     window.removeEventListener(CHANGE_EVENT, handler);
     window.removeEventListener("storage", handler);
+  };
+}
+
+export function getCloudSyncInfo(): {
+  status: CloudSyncStatus;
+  error: string;
+  source: "env" | "runtime" | "none";
+} {
+  return {
+    status: currentCloudStatus,
+    error: currentCloudError,
+    source: getSupabaseConfig().source,
   };
 }
 
@@ -132,13 +131,139 @@ function createMaskedVerificationHash(seedInput: string): string {
     hash ^= payload.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  const hex = (hash >>> 0).toString(16).toUpperCase().slice(0, 4).padStart(4, "0");
+  const hex = (hash >>> 0)
+    .toString(16)
+    .toUpperCase()
+    .slice(0, 4)
+    .padStart(4, "0");
   return `VERIFIED-${hex} (PII Gizli)`;
 }
+
+async function pullAllFromSupabase(): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+
+  const [
+    qRes,
+    bRes,
+    wRes,
+    cRes,
+    aRes,
+    attRes,
+    satRes,
+    sRes,
+  ] = await Promise.all([
+    supabase.from("questions").select("*").order("id", { ascending: false }),
+    supabase.from("question_boards").select("*"),
+    supabase.from("wallet_transactions").select("*").order("id", { ascending: false }),
+    supabase.from("parental_consents").select("*").order("id", { ascending: false }),
+    supabase.from("assessments").select("*").order("id", { ascending: false }),
+    supabase.from("attendance").select("*").order("student_code", { ascending: true }),
+    supabase.from("satisfaction").select("*").order("id", { ascending: false }),
+    supabase.from("survey_topics").select("*").order("difficulty_votes", { ascending: false }),
+  ]);
+
+  const firstError =
+    qRes.error ||
+    bRes.error ||
+    wRes.error ||
+    cRes.error ||
+    aRes.error ||
+    attRes.error ||
+    satRes.error ||
+    sRes.error;
+
+  if (firstError) {
+    throw new Error(firstError.message);
+  }
+
+  // Auto-seed brand-new empty Supabase database on first connection
+  if ((qRes.data?.length ?? 0) === 0 && (sRes.data?.length ?? 0) === 0) {
+    const initial = createInitialDatabase();
+    await supabase.from("questions").upsert(initial.questions);
+    await supabase.from("wallet_transactions").upsert(initial.wallet_transactions);
+    await supabase.from("parental_consents").upsert(initial.parental_consents);
+    await supabase.from("assessments").upsert(initial.assessments);
+    await supabase.from("attendance").upsert(initial.attendance);
+    await supabase.from("satisfaction").upsert(initial.satisfaction);
+    await supabase.from("survey_topics").upsert(initial.survey_topics);
+    writeState(initial);
+    return;
+  }
+
+  const boardsMap: Record<string, QuestionBoardRecord> = {};
+  (bRes.data ?? []).forEach((row) => {
+    const r = row as QuestionBoardRecord;
+    boardsMap[String(r.question_id)] = r;
+  });
+
+  writeState({
+    version: 3,
+    questions: (qRes.data ?? []) as QuestionItem[],
+    question_boards: boardsMap,
+    wallet_transactions: (wRes.data ?? []) as WalletTransaction[],
+    parental_consents: (cRes.data ?? []) as ParentalConsent[],
+    assessments: (aRes.data ?? []) as AssessmentSubmission[],
+    attendance: (attRes.data ?? []) as AttendanceRecord[],
+    satisfaction: (satRes.data ?? []) as SatisfactionResponse[],
+    survey_topics: (sRes.data ?? []) as SurveyTopic[],
+  });
+}
+
+let boardSaveTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 export const dbStore = {
   getState(): DatabaseState {
     return readState();
+  },
+
+  async initCloudSync(force = false): Promise<void> {
+    if (!isBrowser()) return;
+    if (cloudInitialized && !force) return;
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      currentCloudStatus = "local";
+      currentCloudError = "";
+      emitChange();
+      return;
+    }
+
+    cloudInitialized = true;
+    currentCloudStatus = "connecting";
+    currentCloudError = "";
+    emitChange();
+
+    try {
+      await pullAllFromSupabase();
+      currentCloudStatus = "connected";
+      currentCloudError = "";
+      emitChange();
+
+      // Subscribe to real-time Postgres changes across all devices
+      realtimeCleanup?.();
+      const channel = supabase
+        .channel("kopru-agi-realtime-all")
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public" },
+          () => {
+            void pullAllFromSupabase().catch(() => {});
+          }
+        )
+        .subscribe();
+
+      realtimeCleanup = () => {
+        void supabase.removeChannel(channel);
+      };
+    } catch (err) {
+      currentCloudStatus = "error";
+      currentCloudError =
+        err instanceof Error
+          ? err.message
+          : "Supabase bağlantısı kurulamadı (schema.sql çalıştırıldı mı?)";
+      emitChange();
+    }
   },
 
   resetDemoData(): DatabaseState {
@@ -147,8 +272,81 @@ export const dbStore = {
     return fresh;
   },
 
-  exportJson(): string {
-    return JSON.stringify(readState(), null, 2);
+  // ================= PER-QUESTION WHITEBOARD =================
+  getQuestionBoard(
+    questionId: number,
+    question?: QuestionItem | null
+  ): { snapshot: BoardSnapshot; chat: LiveChatMessage[] } {
+    const state = readState();
+    const record = state.question_boards[String(questionId)];
+    const q =
+      question ?? state.questions.find((item) => item.id === questionId) ?? null;
+
+    if (record && record.snapshot_json) {
+      return {
+        snapshot: record.snapshot_json as BoardSnapshot,
+        chat: Array.isArray(record.chat_json) && record.chat_json.length > 0
+          ? (record.chat_json as LiveChatMessage[])
+          : createDefaultChatForQuestion(q),
+      };
+    }
+
+    return {
+      snapshot: createDefaultBoardForQuestion(q),
+      chat: createDefaultChatForQuestion(q),
+    };
+  },
+
+  saveQuestionBoard(
+    questionId: number,
+    snapshot: BoardSnapshot,
+    chat: LiveChatMessage[]
+  ): void {
+    const state = readState();
+    const record: QuestionBoardRecord = {
+      question_id: questionId,
+      snapshot_json: snapshot,
+      chat_json: chat,
+      updated_at: new Date().toISOString(),
+    };
+    writeState({
+      ...state,
+      question_boards: {
+        ...state.question_boards,
+        [String(questionId)]: record,
+      },
+    });
+
+    // Debounced PostgreSQL upsert so rapid strokes stay smooth
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const existingTimer = boardSaveTimers.get(questionId);
+      if (existingTimer) clearTimeout(existingTimer);
+      boardSaveTimers.set(
+        questionId,
+        setTimeout(() => {
+          void supabase
+            .from("question_boards")
+            .upsert({
+              question_id: questionId,
+              snapshot_json: snapshot,
+              chat_json: chat,
+              updated_at: record.updated_at,
+            })
+            .then(() => {});
+        }, 350)
+      );
+    }
+  },
+
+  resetQuestionBoard(
+    questionId: number,
+    question?: QuestionItem | null
+  ): { snapshot: BoardSnapshot; chat: LiveChatMessage[] } {
+    const freshSnapshot = createDefaultBoardForQuestion(question);
+    const freshChat = createDefaultChatForQuestion(question);
+    this.saveQuestionBoard(questionId, freshSnapshot, freshChat);
+    return { snapshot: freshSnapshot, chat: freshChat };
   },
 
   // ================= QUESTIONS =================
@@ -195,6 +393,29 @@ export const dbStore = {
     };
 
     writeState({ ...state, questions: [created, ...state.questions] });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("questions")
+        .insert({
+          student_code: created.student_code,
+          grade: created.grade,
+          topic: created.topic,
+          difficulty: created.difficulty,
+          stuck_category: created.stuck_category,
+          title: created.title,
+          stuck_point: created.stuck_point,
+          image_data: created.image_data,
+          status: created.status,
+          assigned_tutor: created.assigned_tutor,
+          session_link: created.session_link,
+        })
+        .then(() => {
+          void pullAllFromSupabase().catch(() => {});
+        });
+    }
+
     return created;
   },
 
@@ -223,6 +444,19 @@ export const dbStore = {
     });
     if (updated) {
       writeState({ ...state, questions });
+      const finalRecord = updated as QuestionItem;
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        void supabase
+          .from("questions")
+          .update({
+            status: finalRecord.status,
+            assigned_tutor: finalRecord.assigned_tutor,
+            session_link: finalRecord.session_link,
+          })
+          .eq("id", id)
+          .then(() => {});
+      }
     }
     return updated;
   },
@@ -255,6 +489,15 @@ export const dbStore = {
       ...state,
       wallet_transactions: [created, ...state.wallet_transactions],
     });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("wallet_transactions")
+        .insert({ ...input })
+        .then(() => {});
+    }
+
     return created;
   },
 
@@ -277,7 +520,10 @@ export const dbStore = {
         total_respondents: safeTotal,
         difficulty_votes: Math.max(
           0,
-          Math.min(safeTotal, Number(votesByKey[item.topic_key] ?? item.difficulty_votes))
+          Math.min(
+            safeTotal,
+            Number(votesByKey[item.topic_key] ?? item.difficulty_votes)
+          )
         ),
       }))
       .sort((a, b) => b.difficulty_votes - a.difficulty_votes)
@@ -288,10 +534,19 @@ export const dbStore = {
       }));
 
     writeState({ ...state, survey_topics: updated });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("survey_topics")
+        .upsert(updated, { onConflict: "topic_key" })
+        .then(() => {});
+    }
+
     return updated;
   },
 
-  // ================= CONSENTS & ASSESSMENTS (STRICTLY ANONYMIZED) =================
+  // ================= CONSENTS & ASSESSMENTS (ZERO-PII) =================
   listConsents(): ParentalConsent[] {
     return [...readState().parental_consents].sort((a, b) => b.id - a.id);
   },
@@ -299,7 +554,7 @@ export const dbStore = {
   addConsent(input: {
     student_code?: string;
     grade: string;
-    verification_seed: string; // Used only for one-way hash, NEVER stored in plaintext
+    verification_seed: string;
   }): ParentalConsent {
     const state = readState();
     const nextId =
@@ -310,14 +565,15 @@ export const dbStore = {
       consent_code: `CNS-2026-${String(nextId).padStart(3, "0")}`,
       student_code: anonStudent,
       grade: input.grade,
-      guardian_verified_hash: createMaskedVerificationHash(input.verification_seed),
+      guardian_verified_hash: createMaskedVerificationHash(
+        input.verification_seed
+      ),
       accepted_safety_rules: true,
       accepted_small_group: true,
       accepted_privacy: true,
       signed_at: new Date().toISOString(),
     };
 
-    // Ensure student exists in anonymized attendance roster
     const hasAttendance = state.attendance.some(
       (a) => a.student_code === anonStudent
     );
@@ -339,6 +595,35 @@ export const dbStore = {
       parental_consents: [created, ...state.parental_consents],
       attendance,
     });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("parental_consents")
+        .insert({
+          consent_code: created.consent_code,
+          student_code: created.student_code,
+          grade: created.grade,
+          guardian_verified_hash: created.guardian_verified_hash,
+          accepted_safety_rules: true,
+          accepted_small_group: true,
+          accepted_privacy: true,
+        })
+        .then(() => {});
+      if (!hasAttendance) {
+        void supabase
+          .from("attendance")
+          .upsert({
+            student_code: anonStudent,
+            grade: input.grade,
+            week5_attended: false,
+            week6_attended: false,
+            week7_attended: false,
+          })
+          .then(() => {});
+      }
+    }
+
     return created;
   },
 
@@ -376,10 +661,30 @@ export const dbStore = {
       submitted_at: new Date().toISOString(),
     };
     writeState({ ...state, assessments: [created, ...state.assessments] });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("assessments")
+        .insert({
+          consent_id: created.consent_id,
+          student_code: created.student_code,
+          grade: created.grade,
+          test_type: created.test_type,
+          total_score: created.total_score,
+          total_questions: created.total_questions,
+          functions_score: created.functions_score,
+          polynomials_score: created.polynomials_score,
+          quadratics_score: created.quadratics_score,
+          answers_json: created.answers_json,
+        })
+        .then(() => {});
+    }
+
     return created;
   },
 
-  // ================= ATTENDANCE & SATISFACTION (WEEK 8 METRICS) =================
+  // ================= ATTENDANCE & SATISFACTION =================
   listAttendance(): AttendanceRecord[] {
     return readState().attendance;
   },
@@ -389,10 +694,19 @@ export const dbStore = {
     week: "week5_attended" | "week6_attended" | "week7_attended"
   ): AttendanceRecord[] {
     const state = readState();
-    const attendance = state.attendance.map((row) =>
-      row.student_code === studentCode ? { ...row, [week]: !row[week] } : row
-    );
+    let changedRow: AttendanceRecord | null = null;
+    const attendance = state.attendance.map((row) => {
+      if (row.student_code !== studentCode) return row;
+      changedRow = { ...row, [week]: !row[week] };
+      return changedRow;
+    });
     writeState({ ...state, attendance });
+
+    const supabase = getSupabaseClient();
+    if (supabase && changedRow) {
+      void supabase.from("attendance").upsert(changedRow).then(() => {});
+    }
+
     return attendance;
   },
 
@@ -424,6 +738,24 @@ export const dbStore = {
       submitted_at: new Date().toISOString(),
     };
     writeState({ ...state, satisfaction: [created, ...state.satisfaction] });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("satisfaction")
+        .insert({
+          respondent_role: created.respondent_role,
+          participant_code: created.participant_code,
+          confidence_rating: created.confidence_rating,
+          clarity_rating: created.clarity_rating,
+          whiteboard_rating: created.whiteboard_rating,
+          overall_rating: created.overall_rating,
+          sus_score: created.sus_score,
+          feedback_note: created.feedback_note,
+        })
+        .then(() => {});
+    }
+
     return created;
   },
 };
