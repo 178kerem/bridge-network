@@ -48,8 +48,49 @@ function readState(): DatabaseState {
 
 function writeState(next: DatabaseState): void {
   if (!isBrowser()) return;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch (err) {
+    console.warn("localStorage quota exceeded while saving DB:", err);
+  }
   window.dispatchEvent(new Event(CHANGE_EVENT));
+}
+
+export interface SavedRoomSession {
+  roomCode: string;
+  role: "tutor" | "student";
+  studentCode: string;
+  selectedQuestionId: number;
+  snapshot: unknown;
+  chat: unknown[];
+  updatedAt: string;
+}
+
+const ROOM_SESSION_KEY = "kopru_agi_room_session_v2";
+
+export function loadSavedRoomSession(): SavedRoomSession | null {
+  if (!isBrowser()) return null;
+  try {
+    const raw = window.localStorage.getItem(ROOM_SESSION_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SavedRoomSession;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoomSession(session: SavedRoomSession): void {
+  if (!isBrowser()) return;
+  try {
+    window.localStorage.setItem(ROOM_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function clearSavedRoomSession(): void {
+  if (!isBrowser()) return;
+  window.localStorage.removeItem(ROOM_SESSION_KEY);
 }
 
 export function subscribeDatabase(listener: () => void): () => void {

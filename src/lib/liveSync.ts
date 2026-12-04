@@ -1,5 +1,7 @@
 "use client";
 
+import type { QuestionItem } from "@/types";
+
 export type BoardToolType = "pen" | "highlighter" | "line" | "eraser";
 export type BoardGridType = "cartesian" | "square" | "blank";
 
@@ -66,12 +68,14 @@ export type LivePacket =
       type: "full_state";
       snapshot: BoardSnapshot;
       questionId: number;
+      question?: QuestionItem | null;
       allowStudentDraw: boolean;
       participants: RoomParticipant[];
       chat: LiveChatMessage[];
     }
   | {
       type: "board_patch";
+      packetId: string;
       snapshot: BoardSnapshot;
     }
   | {
@@ -81,6 +85,7 @@ export type LivePacket =
   | {
       type: "question_change";
       questionId: number;
+      question?: QuestionItem | null;
     }
   | {
       type: "permission_change";
@@ -132,7 +137,11 @@ export function detectBlockedContactInfo(text: string): string | null {
 }
 
 export interface LiveSessionCallbacks {
-  onStatusChange: (status: "idle" | "connecting" | "connected" | "error", detail?: string) => void;
+  onStatusChange: (
+    status: "idle" | "connecting" | "connected" | "error",
+    detail?: string,
+    mode?: "local" | "p2p" | "hybrid"
+  ) => void;
   onPacket: (packet: LivePacket, fromPeerId?: string) => void;
   onPeerDisconnected?: (peerId: string) => void;
 }
@@ -152,20 +161,36 @@ interface PeerLike {
   destroy: () => void;
 }
 
+const PEER_CONFIG = {
+  debug: 0,
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+    ],
+  },
+};
+
 /**
- * Hybrid WebRTC (PeerJS P2P) + same-browser BroadcastChannel transport.
- * Works 100% statically on GitHub Pages with zero backend servers.
+ * Hybrid WebRTC (PeerJS P2P) + same-browser BroadcastChannel + localStorage event bridge.
+ * Guarantees instant sync across tabs on the same machine AND cross-device P2P over HTTPS.
  */
 export class LiveRoomTransport {
   private peer: PeerLike | null = null;
   private hostConn: DataConnLike | null = null;
   private guestConns = new Map<string, DataConnLike>();
   private bc: BroadcastChannel | null = null;
+  private storageListener: ((e: StorageEvent) => void) | null = null;
   private localId: string;
   private role: "tutor" | "student";
   private roomCode: string;
   private callbacks: LiveSessionCallbacks;
   private destroyed = false;
+  private seenPacketIds = new Set<string>();
+  private p2pReady = false;
+  private localReady = false;
+  private retryTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     role: "tutor" | "student",
@@ -175,33 +200,141 @@ export class LiveRoomTransport {
     this.role = role;
     this.roomCode = normalizeRoomCode(roomCode);
     this.callbacks = callbacks;
-    this.localId = `${role}-${Math.random().toString(36).slice(2, 8)}`;
+    this.localId = `${role}-${Math.random().toString(36).slice(2, 9)}`;
   }
 
   getLocalPeerId(): string {
     return this.peer?.id || this.localId;
   }
 
-  getConnectedGuestCount(): number {
-    return this.guestConns.size;
+  private emitStatus(detail?: string) {
+    if (this.destroyed) return;
+    if (this.p2pReady && this.localReady) {
+      this.callbacks.onStatusChange("connected", detail, "hybrid");
+    } else if (this.p2pReady) {
+      this.callbacks.onStatusChange("connected", detail, "p2p");
+    } else if (this.localReady) {
+      this.callbacks.onStatusChange("connected", detail, "local");
+    }
+  }
+
+  private handleIncoming(packet: LivePacket, fromPeerId?: string) {
+    if (this.destroyed) return;
+    // Deduplicate packets that may arrive via both BroadcastChannel and PeerJS in same browser
+    if (packet.type === "board_patch") {
+      if (this.seenPacketIds.has(packet.packetId)) return;
+      this.seenPacketIds.add(packet.packetId);
+      if (this.seenPacketIds.size > 100) {
+        const first = this.seenPacketIds.values().next().value;
+        if (first) this.seenPacketIds.delete(first);
+      }
+    }
+    if (packet.type === "chat_message") {
+      if (this.seenPacketIds.has(packet.message.id)) return;
+      this.seenPacketIds.add(packet.message.id);
+    }
+
+    if (this.role === "student" && packet.type === "full_state") {
+      this.localReady = true;
+      if (this.retryTimer) {
+        clearInterval(this.retryTimer);
+        this.retryTimer = null;
+      }
+      this.emitStatus();
+    }
+
+    this.callbacks.onPacket(packet, fromPeerId);
+  }
+
+  private broadcastLocal(packet: LivePacket) {
+    const envelope = {
+      senderId: this.localId,
+      roomCode: this.roomCode,
+      nonce: Math.random().toString(36).slice(2, 8),
+      packet,
+    };
+    this.bc?.postMessage(envelope);
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem(
+          `kopru_agi_signal_${this.roomCode}`,
+          JSON.stringify(envelope)
+        );
+      }
+    } catch {
+      // Ignore quota errors on local signal mirror
+    }
   }
 
   async connect(displayCode: string): Promise<void> {
     this.callbacks.onStatusChange("connecting");
 
-    // 1. Always attach same-browser BroadcastChannel for instant local/multi-tab demo sync
-    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
-      this.bc = new BroadcastChannel(`kopru-agi-bc-${this.roomCode}`);
-      this.bc.onmessage = (event: MessageEvent) => {
-        const envelope = event.data as { senderId?: string; packet?: LivePacket };
-        if (!envelope || envelope.senderId === this.localId || !envelope.packet) {
-          return;
+    // 1. Setup instant same-browser transport (BroadcastChannel + storage event mirror)
+    if (typeof window !== "undefined") {
+      if ("BroadcastChannel" in window) {
+        this.bc = new BroadcastChannel(`kopru-agi-bc-${this.roomCode}`);
+        this.bc.onmessage = (event: MessageEvent) => {
+          const envelope = event.data as {
+            senderId?: string;
+            packet?: LivePacket;
+          };
+          if (!envelope || envelope.senderId === this.localId || !envelope.packet) {
+            return;
+          }
+          this.handleIncoming(envelope.packet, envelope.senderId);
+        };
+      }
+
+      const signalKey = `kopru_agi_signal_${this.roomCode}`;
+      this.storageListener = (e: StorageEvent) => {
+        if (e.key !== signalKey || !e.newValue) return;
+        try {
+          const envelope = JSON.parse(e.newValue) as {
+            senderId?: string;
+            packet?: LivePacket;
+          };
+          if (!envelope || envelope.senderId === this.localId || !envelope.packet) {
+            return;
+          }
+          this.handleIncoming(envelope.packet, envelope.senderId);
+        } catch {
+          // Ignore malformed signal
         }
-        this.callbacks.onPacket(envelope.packet, envelope.senderId);
       };
+      window.addEventListener("storage", this.storageListener);
     }
 
-    // 2. Establish WebRTC P2P DataChannel via PeerJS for cross-device live lessons
+    // Tutor is immediately live locally so same-browser students connect instantaneously
+    if (this.role === "tutor") {
+      this.localReady = true;
+      this.emitStatus();
+    } else {
+      // Student immediately announces join over local channel & retries every 1.2s until host responds
+      const sendLocalAnnounce = () => {
+        if (this.destroyed) return;
+        this.broadcastLocal({
+          type: "join_announce",
+          peerId: this.localId,
+          displayCode,
+          role: "student",
+        });
+      };
+      sendLocalAnnounce();
+      let attempts = 0;
+      this.retryTimer = setInterval(() => {
+        attempts += 1;
+        if (this.localReady || this.p2pReady || attempts > 8 || this.destroyed) {
+          if (this.retryTimer) {
+            clearInterval(this.retryTimer);
+            this.retryTimer = null;
+          }
+          return;
+        }
+        sendLocalAnnounce();
+      }, 1200);
+    }
+
+    // 2. Establish cross-device WebRTC P2P DataChannel via PeerJS
     try {
       const peerModule = await import("peerjs");
       const PeerCtor = peerModule.default as unknown as new (
@@ -214,12 +347,13 @@ export class LiveRoomTransport {
       const hostPeerId = roomCodeToPeerId(this.roomCode);
 
       if (this.role === "tutor") {
-        const peer = new PeerCtor(hostPeerId, { debug: 0 });
+        const peer = new PeerCtor(hostPeerId, PEER_CONFIG);
         this.peer = peer;
 
         peer.on("open", () => {
           if (this.destroyed) return;
-          this.callbacks.onStatusChange("connected");
+          this.p2pReady = true;
+          this.emitStatus();
         });
 
         peer.on("connection", (rawConn: unknown) => {
@@ -239,8 +373,7 @@ export class LiveRoomTransport {
           conn.on("data", (rawData: unknown) => {
             const packet = rawData as LivePacket;
             if (!packet || typeof packet !== "object") return;
-            this.callbacks.onPacket(packet, conn.peer);
-            // Relay board/chat updates to other students in the 1:3 small group
+            this.handleIncoming(packet, conn.peer);
             if (packet.type === "board_patch" || packet.type === "chat_message") {
               this.sendToPeers(packet, conn.peer);
             }
@@ -252,23 +385,13 @@ export class LiveRoomTransport {
           });
         });
 
-        peer.on("error", (err: unknown) => {
-          const errObj = err as { type?: string; message?: string };
-          if (errObj?.type === "unavailable-id") {
-            this.callbacks.onStatusChange(
-              "error",
-              "Bu oda kodu zaten aktif. Yeni bir oda kodu oluşturun."
-            );
-          } else {
-            // Keep BroadcastChannel active as resilient local fallback
-            this.callbacks.onStatusChange(
-              "connected",
-              "Yerel sekme senkronizasyonu aktif (WebRTC sinyal sunucusu erişilemedi)."
-            );
-          }
+        peer.on("error", () => {
+          // Stay connected on local transport if signaling server is unreachable
+          this.localReady = true;
+          this.emitStatus();
         });
       } else {
-        const peer = new PeerCtor(undefined, { debug: 0 });
+        const peer = new PeerCtor(undefined, PEER_CONFIG);
         this.peer = peer;
 
         peer.on("open", (myId: unknown) => {
@@ -279,60 +402,42 @@ export class LiveRoomTransport {
 
           conn.on("open", () => {
             if (this.destroyed) return;
-            this.callbacks.onStatusChange("connected");
-            const announce: LivePacket = {
+            this.p2pReady = true;
+            this.emitStatus();
+            conn.send({
               type: "join_announce",
               peerId: peerIdStr,
               displayCode,
               role: "student",
-            };
-            conn.send(announce);
+            } satisfies LivePacket);
           });
 
           conn.on("data", (rawData: unknown) => {
             const packet = rawData as LivePacket;
             if (!packet || typeof packet !== "object") return;
-            this.callbacks.onPacket(packet, hostPeerId);
+            this.handleIncoming(packet, hostPeerId);
           });
 
           conn.on("close", () => {
-            if (!this.destroyed) {
+            this.p2pReady = false;
+            if (!this.localReady && !this.destroyed) {
               this.callbacks.onStatusChange("error", "Mentor oturumu kapattı.");
             }
           });
         });
 
         peer.on("error", () => {
-          // Announce via same-browser BroadcastChannel fallback if testing locally
-          this.callbacks.onStatusChange("connected");
-          this.bc?.postMessage({
-            senderId: this.localId,
-            packet: {
-              type: "join_announce",
-              peerId: this.localId,
-              displayCode,
-              role: "student",
-            } satisfies LivePacket,
-          });
-        });
-
-        // Also announce on BroadcastChannel for instant multi-tab local testing
-        setTimeout(() => {
-          if (!this.destroyed) {
-            this.bc?.postMessage({
-              senderId: this.localId,
-              packet: {
-                type: "join_announce",
-                peerId: this.localId,
-                displayCode,
-                role: "student",
-              } satisfies LivePacket,
-            });
+          // If local same-browser sync already connected, do not error out!
+          if (this.localReady) {
+            this.emitStatus();
           }
-        }, 300);
+        });
       }
     } catch {
-      this.callbacks.onStatusChange("connected");
+      if (this.role === "tutor") {
+        this.localReady = true;
+        this.emitStatus();
+      }
     }
   }
 
@@ -341,7 +446,7 @@ export class LiveRoomTransport {
     if (conn && conn.open) {
       conn.send(packet);
     }
-    this.bc?.postMessage({ senderId: this.localId, packet });
+    this.broadcastLocal(packet);
   }
 
   sendToPeers(packet: LivePacket, excludePeerId?: string): void {
@@ -354,11 +459,19 @@ export class LiveRoomTransport {
     } else if (this.hostConn && this.hostConn.open) {
       this.hostConn.send(packet);
     }
-    this.bc?.postMessage({ senderId: this.localId, packet });
+    this.broadcastLocal(packet);
   }
 
   destroy(): void {
     this.destroyed = true;
+    if (this.retryTimer) {
+      clearInterval(this.retryTimer);
+      this.retryTimer = null;
+    }
+    if (this.storageListener && typeof window !== "undefined") {
+      window.removeEventListener("storage", this.storageListener);
+      this.storageListener = null;
+    }
     this.guestConns.forEach((conn) => conn.close());
     this.guestConns.clear();
     this.hostConn?.close();
