@@ -1,0 +1,908 @@
+"use client";
+
+import React, { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  Lightbulb,
+  Link2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Pause,
+  PenTool,
+  Play,
+  Radio,
+  RotateCcw,
+  Send,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { useAppContext } from "@/components/AppProvider";
+import {
+  INITIAL_BOARD_SNAPSHOT,
+  MathWhiteboard,
+} from "@/components/MathWhiteboard";
+import { MathText } from "@/components/MathText";
+import { STUCK_CATEGORY_LABELS, t, TOPIC_LABELS } from "@/lib/i18n";
+import {
+  detectBlockedContactInfo,
+  generateRoomCode,
+  LiveRoomTransport,
+  MAX_STUDENTS_PER_GROUP,
+  normalizeRoomCode,
+  type BoardSnapshot,
+  type LiveChatMessage,
+  type LivePacket,
+  type RoomParticipant,
+} from "@/lib/liveSync";
+import { dbStore, sanitizeStudentCode, subscribeDatabase } from "@/lib/store";
+import type { QuestionItem } from "@/types";
+
+function LiveRoomContent() {
+  const { lang } = useAppContext();
+  const searchParams = useSearchParams();
+  const initialQuestionId = Number(searchParams.get("questionId") ?? "1");
+  const urlRoom = searchParams.get("room") ?? "";
+  const urlRole = searchParams.get("role") === "student" ? "student" : "tutor";
+
+  // Question & Board state
+  const [questions, setQuestions] = useState<QuestionItem[]>([]);
+  const [selectedId, setSelectedId] = useState<number>(initialQuestionId || 1);
+  const [boardSnapshot, setBoardSnapshot] = useState<BoardSnapshot>(
+    INITIAL_BOARD_SNAPSHOT
+  );
+
+  // Real-time Multi-User Live Classroom state
+  const [role, setRole] = useState<"tutor" | "student">(urlRole);
+  const [roomCodeInput, setRoomCodeInput] = useState(
+    urlRoom ? normalizeRoomCode(urlRoom) : ""
+  );
+  const [activeRoomCode, setActiveRoomCode] = useState("");
+  const [studentCodeInput, setStudentCodeInput] = useState("STD-01");
+  const [liveStatus, setLiveStatus] = useState<
+    "idle" | "connecting" | "connected" | "error"
+  >("idle");
+  const [liveStatusNote, setLiveStatusNote] = useState("");
+  const [participants, setParticipants] = useState<RoomParticipant[]>([]);
+  const [allowStudentDraw, setAllowStudentDraw] = useState(true);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  // Embedded Privacy-First Voice Room (Jitsi Meet — Video Muted by Default)
+  const [voiceOpen, setVoiceOpen] = useState(false);
+
+  // Live Hint-First Safe Chat
+  const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([
+    {
+      id: "sys-1",
+      senderCode: "Mentor",
+      senderRole: "tutor",
+      text: "Hoş geldiniz! Önce soruda nerede takıldığını inceleyip ilk ipucuyla başlayalım.",
+      isHint: true,
+      timestamp: "19:00",
+    },
+  ]);
+  const [chatInput, setChatInput] = useState("");
+  const [sendAsHint, setSendAsHint] = useState(false);
+  const [safetyBlockWarning, setSafetyBlockWarning] = useState("");
+
+  // 45-min timer & Hint-First checklist
+  const [secondsLeft, setSecondsLeft] = useState(45 * 60);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [hintSteps, setHintSteps] = useState({
+    askStuck: true,
+    giveHint: false,
+    solveTogether: false,
+    confirmConcept: false,
+  });
+  const [completedBanner, setCompletedBanner] = useState("");
+
+  // Refs for latest state inside WebRTC callbacks
+  const transportRef = useRef<LiveRoomTransport | null>(null);
+  const snapshotRef = useRef(boardSnapshot);
+  const selectedIdRef = useRef(selectedId);
+  const allowDrawRef = useRef(allowStudentDraw);
+  const participantsRef = useRef(participants);
+  const chatRef = useRef(chatMessages);
+
+  useEffect(() => {
+    snapshotRef.current = boardSnapshot;
+  }, [boardSnapshot]);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+  useEffect(() => {
+    allowDrawRef.current = allowStudentDraw;
+  }, [allowStudentDraw]);
+  useEffect(() => {
+    participantsRef.current = participants;
+  }, [participants]);
+  useEffect(() => {
+    chatRef.current = chatMessages;
+  }, [chatMessages]);
+
+  useEffect(() => {
+    const load = () => {
+      const list = dbStore.listQuestions();
+      setQuestions(list);
+      if (list.length > 0 && !list.some((q) => q.id === selectedId)) {
+        setSelectedId(list[0].id);
+      }
+    };
+    load();
+    return subscribeDatabase(load);
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const interval = setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [timerRunning]);
+
+  useEffect(() => {
+    return () => {
+      transportRef.current?.destroy();
+    };
+  }, []);
+
+  const displayCode =
+    role === "tutor"
+      ? "Mentor"
+      : sanitizeStudentCode(studentCodeInput || "STD-01");
+
+  const startLiveSession = async (
+    chosenRole: "tutor" | "student",
+    rawCode?: string
+  ) => {
+    transportRef.current?.destroy();
+
+    const code =
+      chosenRole === "tutor"
+        ? normalizeRoomCode(rawCode || roomCodeInput || generateRoomCode())
+        : normalizeRoomCode(rawCode || roomCodeInput);
+
+    if (!code) {
+      setLiveStatus("error");
+      setLiveStatusNote(
+        t(
+          lang,
+          "Katılmak için mentorun paylaştığı oda kodunu girin (örn. KOPRU-4821).",
+          "Enter the room code shared by your tutor (e.g. KOPRU-4821)."
+        )
+      );
+      return;
+    }
+
+    const myDisplay =
+      chosenRole === "tutor"
+        ? "Mentor (Host)"
+        : sanitizeStudentCode(studentCodeInput || "STD-01");
+
+    setRole(chosenRole);
+    setRoomCodeInput(code);
+    setActiveRoomCode(code);
+    setLiveStatusNote("");
+
+    const initialRoster: RoomParticipant[] = [
+      { peerId: "local", displayCode: myDisplay, role: chosenRole },
+    ];
+    setParticipants(initialRoster);
+
+    const transport = new LiveRoomTransport(chosenRole, code, {
+      onStatusChange: (status, detail) => {
+        setLiveStatus(status);
+        if (detail) setLiveStatusNote(detail);
+      },
+      onPeerDisconnected: (peerId) => {
+        if (chosenRole !== "tutor") return;
+        const nextRoster = participantsRef.current.filter(
+          (p) => p.peerId !== peerId
+        );
+        setParticipants(nextRoster);
+        transport.sendToPeers({
+          type: "roster_update",
+          participants: nextRoster,
+          allowStudentDraw: allowDrawRef.current,
+        });
+      },
+      onPacket: (packet: LivePacket, fromPeerId?: string) => {
+        if (packet.type === "join_announce" && chosenRole === "tutor") {
+          const exists = participantsRef.current.some(
+            (p) => p.peerId === packet.peerId
+          );
+          const studentCount = participantsRef.current.filter(
+            (p) => p.role === "student"
+          ).length;
+
+          if (!exists && studentCount >= MAX_STUDENTS_PER_GROUP) {
+            if (fromPeerId) {
+              transport.sendToPeer(fromPeerId, { type: "room_full" });
+            }
+            return;
+          }
+
+          const nextRoster = exists
+            ? participantsRef.current
+            : [
+                ...participantsRef.current,
+                {
+                  peerId: packet.peerId,
+                  displayCode: sanitizeStudentCode(packet.displayCode),
+                  role: "student" as const,
+                },
+              ];
+          setParticipants(nextRoster);
+
+          // Send complete board + chat + roster state to the joining student
+          const fullState: LivePacket = {
+            type: "full_state",
+            snapshot: snapshotRef.current,
+            questionId: selectedIdRef.current,
+            allowStudentDraw: allowDrawRef.current,
+            participants: nextRoster,
+            chat: chatRef.current,
+          };
+          if (fromPeerId) {
+            transport.sendToPeer(fromPeerId, fullState);
+          }
+          transport.sendToPeers({
+            type: "roster_update",
+            participants: nextRoster,
+            allowStudentDraw: allowDrawRef.current,
+          });
+          return;
+        }
+
+        if (packet.type === "full_state") {
+          setBoardSnapshot(packet.snapshot);
+          setSelectedId(packet.questionId);
+          setAllowStudentDraw(packet.allowStudentDraw);
+          setParticipants(packet.participants);
+          setChatMessages(packet.chat);
+          return;
+        }
+
+        if (packet.type === "roster_update") {
+          setParticipants(packet.participants);
+          setAllowStudentDraw(packet.allowStudentDraw);
+          return;
+        }
+
+        if (packet.type === "board_patch") {
+          setBoardSnapshot(packet.snapshot);
+          return;
+        }
+
+        if (packet.type === "question_change") {
+          setSelectedId(packet.questionId);
+          return;
+        }
+
+        if (packet.type === "permission_change") {
+          setAllowStudentDraw(packet.allowStudentDraw);
+          return;
+        }
+
+        if (packet.type === "chat_message") {
+          setChatMessages((prev) =>
+            prev.some((m) => m.id === packet.message.id)
+              ? prev
+              : [...prev, packet.message]
+          );
+          return;
+        }
+
+        if (packet.type === "room_full") {
+          setLiveStatus("error");
+          setLiveStatusNote(
+            t(
+              lang,
+              "Çocuk Güvenliği küçük grup limiti (1 Mentor : maks. 3 Öğrenci) dolu.",
+              "Child Safety small-group limit (1 Tutor : max 3 Students) reached."
+            )
+          );
+          transport.destroy();
+        }
+      },
+    });
+
+    transportRef.current = transport;
+    await transport.connect(myDisplay);
+  };
+
+  const leaveLiveSession = () => {
+    transportRef.current?.destroy();
+    transportRef.current = null;
+    setLiveStatus("idle");
+    setActiveRoomCode("");
+    setParticipants([]);
+    setVoiceOpen(false);
+    setLiveStatusNote("");
+  };
+
+  const handleBoardChange = (next: BoardSnapshot) => {
+    setBoardSnapshot(next);
+    if (liveStatus === "connected") {
+      transportRef.current?.sendToPeers({
+        type: "board_patch",
+        snapshot: next,
+      });
+    }
+  };
+
+  const handleSelectQuestion = (nextId: number) => {
+    setSelectedId(nextId);
+    if (liveStatus === "connected" && role === "tutor") {
+      transportRef.current?.sendToPeers({
+        type: "question_change",
+        questionId: nextId,
+      });
+    }
+  };
+
+  const handleToggleStudentDraw = () => {
+    const next = !allowStudentDraw;
+    setAllowStudentDraw(next);
+    if (liveStatus === "connected" && role === "tutor") {
+      transportRef.current?.sendToPeers({
+        type: "permission_change",
+        allowStudentDraw: next,
+      });
+    }
+  };
+
+  const handleCopyInviteLink = () => {
+    if (!activeRoomCode || typeof window === "undefined") return;
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const url = `${base}?room=${encodeURIComponent(activeRoomCode)}&role=student&questionId=${selectedId}`;
+    navigator.clipboard?.writeText(url);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSafetyBlockWarning("");
+    const text = chatInput.trim();
+    if (!text) return;
+
+    // Technical Child Safety Guard: block phone numbers, emails, social media handles
+    const blockedType = detectBlockedContactInfo(text);
+    if (blockedType) {
+      setSafetyBlockWarning(
+        t(
+          lang,
+          "Çocuk Güvenliği Filtresi: Kişisel telefon numarası, e-posta veya sosyal medya hesabı paylaşımı engellendi.",
+          "Child Safety Filter: Personal phone numbers, emails, and social media handles are automatically blocked."
+        )
+      );
+      return;
+    }
+
+    const now = new Date();
+    const msg: LiveChatMessage = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      senderCode: displayCode,
+      senderRole: role,
+      text,
+      isHint: role === "tutor" && sendAsHint,
+      timestamp: `${String(now.getHours()).padStart(2, "0")}:${String(
+        now.getMinutes()
+      ).padStart(2, "0")}`,
+    };
+
+    setChatMessages((prev) => [...prev, msg]);
+    setChatInput("");
+    if (liveStatus === "connected") {
+      transportRef.current?.sendToPeers({
+        type: "chat_message",
+        message: msg,
+      });
+    }
+  };
+
+  const activeQuestion =
+    questions.find((q) => q.id === selectedId) ?? questions[0] ?? null;
+
+  const mins = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
+  const secs = String(secondsLeft % 60).padStart(2, "0");
+
+  const handleCompleteSession = () => {
+    if (!activeQuestion) return;
+    dbStore.updateQuestion(activeQuestion.id, {
+      status: "solved",
+      assigned_tutor: activeQuestion.assigned_tutor ?? "Kerem Anıl Kol",
+    });
+    dbStore.addWalletTransaction({
+      tutor_name: activeQuestion.assigned_tutor ?? "Kerem Anıl Kol",
+      session_title: activeQuestion.title,
+      topic: activeQuestion.topic,
+      student_count: Math.max(
+        1,
+        participants.filter((p) => p.role === "student").length || 2
+      ),
+      sponsor_name: "Anadolu Eğitim Vakfı (Model Simülasyonu)",
+      sponsor_category: "foundation",
+      duration_mins: 45,
+      amount_try: 180,
+      points: 90,
+    });
+    setCompletedBanner(
+      t(
+        lang,
+        "Oturum çözüldü olarak işaretlendi! 45 dk gönüllülük kaydı (+90 puan) Mentor Panosuna işlendi.",
+        "Session marked solved! 45 min volunteering credit (+90 pts) logged to Tutor Workspace."
+      )
+    );
+  };
+
+  // Privacy-First Jitsi Voice Room URL (camera muted by default, anonymous display name)
+  const voiceRoomSlug = `KopruAgiGLB300-${(activeRoomCode || "KOPRU-DEMO").replace(/[^A-Z0-9]/g, "")}`;
+  const jitsiEmbedUrl = `https://meet.ffmuc.net/${voiceRoomSlug}#config.prejoinPageEnabled=false&config.startWithVideoMuted=true&config.disableDeepLinking=true&userInfo.displayName=%22${encodeURIComponent(
+    displayCode
+  )}%22`;
+
+  const canEditBoard = role === "tutor" || allowStudentDraw;
+
+  return (
+    <div className="space-y-4">
+      {/* Ad-Free & Child Safety Sanctuary Header */}
+      <div className="wf-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/70 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-xs font-bold text-white">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {t(lang, "%100 REKLAMSIZ CANLI DERS ODASI", "100% AD-FREE LIVE CLASSROOM")}
+          </span>
+          <span className="text-xs font-medium text-emerald-950">
+            {t(
+              lang,
+              "Çocuk Güvenliği Aktif: Maks. 3 anonim öğrenci (STD-XX), kamera varsayılan kapalı, kişisel iletişim paylaşımı otomatik engelli.",
+              "Child Safety Active: Max 3 anonymized students (STD-XX), camera off by default, personal contact info auto-blocked."
+            )}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900">
+            <Clock className="h-3.5 w-3.5 text-teal-700" />
+            <span>
+              {mins}:{secs}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTimerRunning((r) => !r)}
+            className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+            title="Start / Pause 45-min Session Timer"
+          >
+            {timerRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTimerRunning(false);
+              setSecondsLeft(45 * 60);
+            }}
+            className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+            title="Reset Timer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Real-Time Multi-User Live Classroom Connection Bar */}
+      <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Radio
+              className={`h-4 w-4 ${
+                liveStatus === "connected"
+                  ? "animate-pulse text-emerald-600"
+                  : "text-teal-700"
+              }`}
+            />
+            <span className="text-xs font-bold text-slate-900">
+              {t(
+                lang,
+                "Gerçek Zamanlı Çok Kullanıcılı Canlı Ders (WebRTC P2P + Sesli Oda)",
+                "Real-Time Multi-User Live Lesson (WebRTC P2P + Voice Room)"
+              )}
+            </span>
+            {liveStatus === "connected" && (
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-900 border border-emerald-300">
+                {activeRoomCode} • {t(lang, "CANLI BAĞLI", "CONNECTED")}
+              </span>
+            )}
+          </div>
+
+          {liveStatus === "connected" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyInviteLink}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedLink
+                  ? t(lang, "Davet Linki Kopyalandı!", "Invite Link Copied!")
+                  : t(lang, "Öğrenci Davet Linkini Kopyala", "Copy Student Invite Link")}
+              </button>
+
+              {role === "tutor" && (
+                <button
+                  type="button"
+                  onClick={handleToggleStudentDraw}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    allowStudentDraw
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                      : "border-slate-300 bg-slate-50 text-slate-700"
+                  }`}
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                  {allowStudentDraw
+                    ? t(lang, "Öğrenci Çizimi: Açık", "Student Drawing: ON")
+                    : t(lang, "Öğrenci Çizimi: Kapalı", "Student Drawing: OFF")}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setVoiceOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  voiceOpen
+                    ? "bg-rose-600 text-white hover:bg-rose-700"
+                    : "bg-slate-900 text-white hover:bg-slate-800"
+                }`}
+              >
+                {voiceOpen ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                {voiceOpen
+                  ? t(lang, "Sesli Odayı Kapat", "Close Voice Panel")
+                  : t(lang, "Canlı Sesli Dersi Aç", "Open Live Voice Room")}
+              </button>
+
+              <button
+                type="button"
+                onClick={leaveLiveSession}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700"
+              >
+                {t(lang, "Ayrıl", "Leave")}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {liveStatus !== "connected" ? (
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => startLiveSession("tutor", generateRoomCode())}
+              disabled={liveStatus === "connecting"}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
+            >
+              <Radio className="h-3.5 w-3.5" />
+              {liveStatus === "connecting" && role === "tutor"
+                ? t(lang, "Oda Açılıyor...", "Starting Room...")
+                : t(lang, "Canlı Ders Başlat (Mentor)", "Start Live Class (Tutor)")}
+            </button>
+
+            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={roomCodeInput}
+                onChange={(e) => setRoomCodeInput(e.target.value)}
+                placeholder={t(lang, "Oda Kodu (örn. KOPRU-4821)", "Room Code (e.g. KOPRU-4821)")}
+                className="w-44 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs uppercase focus:border-teal-600 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={studentCodeInput}
+                onChange={(e) => setStudentCodeInput(e.target.value)}
+                placeholder="STD-01"
+                className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs uppercase focus:border-teal-600 focus:outline-none"
+                title="Anonymous Student Code"
+              />
+              <button
+                type="button"
+                onClick={() => startLiveSession("student", roomCodeInput)}
+                disabled={liveStatus === "connecting"}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {t(lang, "Anonim Katıl (Öğrenci)", "Join Anonymously (Student)")}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
+            <span className="font-semibold text-slate-600">
+              {t(lang, "Odadaki Katılımcılar:", "Active Participants:")}
+            </span>
+            {participants.map((p) => (
+              <span
+                key={p.peerId}
+                className={`rounded-full px-2.5 py-0.5 font-mono font-bold ${
+                  p.role === "tutor"
+                    ? "bg-teal-700 text-white"
+                    : "bg-slate-900 text-white"
+                }`}
+              >
+                {p.displayCode}
+              </span>
+            ))}
+            <span className="text-slate-500">
+              ({participants.filter((p) => p.role === "student").length}/{MAX_STUDENTS_PER_GROUP}{" "}
+              {t(lang, "öğrenci", "students")})
+            </span>
+          </div>
+        )}
+
+        {liveStatusNote && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+            {liveStatusNote}
+          </div>
+        )}
+
+        {/* Privacy-First Embedded Voice Panel (Jitsi Meet) */}
+        {voiceOpen && (
+          <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-950">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 text-[11px] text-slate-200">
+              <div className="flex items-center gap-2">
+                <Mic className="h-3.5 w-3.5 text-emerald-400" />
+                <span>
+                  {t(
+                    lang,
+                    `Anonim Sesli Ders Odası (${displayCode}) — Çocuk güvenliği için kamera varsayılan kapalı başlar.`,
+                    `Anonymous Voice Room (${displayCode}) — Camera starts muted by default for Child Safety.`
+                  )}
+                </span>
+              </div>
+              <a
+                href={jitsiEmbedUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-teal-300 hover:underline"
+              >
+                {t(lang, "Yeni Sekmede Aç", "Open in New Tab")}
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <iframe
+              src={jitsiEmbedUrl}
+              allow="camera; microphone; fullscreen; display-capture; autoplay"
+              className="h-[320px] w-full border-0"
+              title="Köprü Ağı Live Voice Classroom"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Main 3-Column Ergonomic Studio Layout */}
+      <div className="grid gap-4 xl:grid-cols-12">
+        {/* Left: Pinned Anonymized Question (3 cols) */}
+        <div className="xl:col-span-3 space-y-3">
+          <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                {t(lang, "Sabitlenen Anonim Soru", "Pinned Anonymized Question")}
+              </h2>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
+                <Users className="h-3 w-3" /> 1:3
+              </span>
+            </div>
+
+            <select
+              value={selectedId}
+              disabled={liveStatus === "connected" && role === "student"}
+              onChange={(e) => handleSelectQuestion(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium focus:border-teal-600 focus:outline-none disabled:opacity-60"
+            >
+              {questions.map((q) => (
+                <option key={q.id} value={q.id}>
+                  #{q.id} — {q.student_code}: {q.title.slice(0, 28)}
+                </option>
+              ))}
+            </select>
+
+            {activeQuestion && (
+              <div className="space-y-2.5">
+                <img
+                  src={activeQuestion.image_data}
+                  alt={activeQuestion.title}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 object-contain"
+                />
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  <span className="rounded bg-slate-900 px-2 py-0.5 font-mono font-bold text-white">
+                    {activeQuestion.student_code}
+                  </span>
+                  <span className="rounded bg-teal-50 px-2 py-0.5 font-semibold text-teal-800 border border-teal-200">
+                    {TOPIC_LABELS[activeQuestion.topic]?.[lang]}
+                  </span>
+                  <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-900 border border-amber-200">
+                    {STUCK_CATEGORY_LABELS[activeQuestion.stuck_category]?.[lang]}
+                  </span>
+                </div>
+                <p className="text-xs font-bold text-slate-900">
+                  {activeQuestion.title}
+                </p>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                  <div className="font-bold">
+                    {t(lang, "Öğrencinin Takıldığı Nokta:", "Where Student Got Stuck:")}
+                  </div>
+                  <p className="mt-0.5">{activeQuestion.stuck_point}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Center: Real-Time Collaborative Math Whiteboard (6 cols) */}
+        <div className="xl:col-span-6">
+          <MathWhiteboard
+            snapshot={boardSnapshot}
+            onSnapshotChange={handleBoardChange}
+            canEdit={canEditBoard}
+            authorCode={displayCode}
+            isLiveSynced={liveStatus === "connected"}
+          />
+        </div>
+
+        {/* Right: Hint-First Protocol + Safe P2P Live Chat (3 cols) */}
+        <div className="xl:col-span-3 space-y-3">
+          {/* Live Safe Micro-Chat */}
+          <div className="wf-card flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wide text-slate-800 flex items-center gap-1.5">
+                <MessageSquare className="h-3.5 w-3.5 text-teal-700" />
+                {t(lang, "Güvenli Hint-First Sohbet", "Safe Hint-First Chat")}
+              </h2>
+              <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 border border-emerald-200">
+                PII Guard
+              </span>
+            </div>
+
+            <div className="h-44 overflow-y-auto space-y-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5">
+              {chatMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`rounded-lg p-2 text-[11px] ${
+                    msg.isHint
+                      ? "border border-amber-300 bg-amber-50 text-amber-950"
+                      : msg.senderRole === "tutor"
+                      ? "border border-teal-200 bg-teal-50/70 text-slate-900"
+                      : "border border-slate-200 bg-white text-slate-800"
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-bold">
+                    <span className="font-mono">
+                      {msg.senderCode}
+                      {msg.isHint ? " • 💡 HINT" : ""}
+                    </span>
+                    <span className="font-normal text-slate-400">
+                      {msg.timestamp}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 leading-snug">
+                    <MathText text={msg.text} />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {safetyBlockWarning && (
+              <div className="flex items-start gap-1.5 rounded-lg border border-rose-300 bg-rose-50 p-2 text-[10px] font-semibold text-rose-800">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span>{safetyBlockWarning}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSendChat} className="space-y-1.5">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder={t(
+                    lang,
+                    "Mesaj veya $LaTeX$ ipucu yaz...",
+                    "Type message or $LaTeX$ hint..."
+                  )}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-white hover:bg-slate-800"
+                  title="Send"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {role === "tutor" && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-amber-900 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={sendAsHint}
+                    onChange={(e) => setSendAsHint(e.target.checked)}
+                    className="accent-amber-600"
+                  />
+                  {t(lang, "Hint-First İpucu Kartı olarak vurgula", "Highlight as Hint-First Nudge")}
+                </label>
+              )}
+            </form>
+          </div>
+
+          {/* Hint-First Protocol Checklist */}
+          <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+            <div className="flex items-center gap-2">
+              <Lightbulb className="h-4 w-4 text-amber-600" />
+              <h2 className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                {t(lang, "Hint-First Protokolü", "Hint-First Protocol")}
+              </h2>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              {(
+                [
+                  ["askStuck", t(lang, "1. Takıldığı yeri sor ve bilinenleri yaz", "1. Ask where stuck & list givens")],
+                  ["giveHint", t(lang, "2. Cevabı vermeden ilk ipucunu ver", "2. Give first conceptual hint")],
+                  ["solveTogether", t(lang, "3. Tahtada/grafikte birlikte çöz", "3. Solve collaboratively on board")],
+                  ["confirmConcept", t(lang, "4. Mini kontrol sorusuyla doğrula", "4. Confirm with a quick check")],
+                ] as const
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 p-2 hover:bg-slate-50"
+                >
+                  <input
+                    type="checkbox"
+                    checked={hintSteps[key]}
+                    onChange={(e) =>
+                      setHintSteps((prev) => ({ ...prev, [key]: e.target.checked }))
+                    }
+                    className="mt-0.5 accent-teal-700"
+                  />
+                  <span className="text-[11px] leading-snug text-slate-700">{label}</span>
+                </label>
+              ))}
+            </div>
+
+            {role === "tutor" && (
+              <button
+                type="button"
+                onClick={handleCompleteSession}
+                disabled={!activeQuestion}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {t(lang, "Oturumu Tamamla & Kaydet", "Complete Session & Log Credit")}
+              </button>
+            )}
+
+            {completedBanner && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] font-medium text-emerald-900">
+                {completedBanner}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LiveRoomPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading Live Classroom...</div>}>
+      <LiveRoomContent />
+    </Suspense>
+  );
+}

@@ -1,0 +1,306 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  BookOpen,
+  CalendarClock,
+  ClipboardCheck,
+  ExternalLink,
+  HeartHandshake,
+  Layers,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  Video,
+} from "lucide-react";
+import { useAppContext } from "@/components/AppProvider";
+import { QuestionUploadForm } from "@/components/QuestionUploadForm";
+import {
+  DIFFICULTY_LABELS,
+  STATUS_LABELS,
+  STUCK_CATEGORY_LABELS,
+  t,
+  TOPIC_LABELS,
+} from "@/lib/i18n";
+import { dbStore, subscribeDatabase } from "@/lib/store";
+import type { QuestionItem } from "@/types";
+
+const FUTURE_PARTNER_CONCEPTS = [
+  {
+    name: "Eğitim Vakfı Burs Modeli",
+    categoryTr: "Faz 2 • Sürdürülebilirlik Konsepti",
+    categoryEn: "Phase 2 • Sustainability Concept",
+    descTr: "Pilot sonrası ölçekleme aşamasında gönüllü mentorlara mikro-burs sağlamak için tasarlanan vakıf destek modeli.",
+    descEn: "Post-pilot foundation grant concept designed to fund micro-stipends for volunteer university tutors.",
+  },
+  {
+    name: "Açık Erişim YKS Kaynak Ortaklığı",
+    categoryTr: "Faz 2 • Yayınevi Konsepti",
+    categoryEn: "Phase 2 • Publisher Concept",
+    descTr: "MEB OGM uyumlu ücretsiz çalışma föyleri ve basılı test kitapçıkları desteği.",
+    descEn: "Open-access YKS problem pools and visual formula sheets aligned with MEB OGM.",
+  },
+];
+
+export default function StudentDashboardPage() {
+  const { lang } = useAppContext();
+  const [questions, setQuestions] = useState<QuestionItem[]>([]);
+
+  const loadQuestions = () => {
+    setQuestions(dbStore.listQuestions());
+  };
+
+  useEffect(() => {
+    loadQuestions();
+    return subscribeDatabase(loadQuestions);
+  }, []);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-semibold text-teal-800">
+            <Layers className="h-3.5 w-3.5" />
+            <span>
+              {t(
+                lang,
+                "Görsel Bilgi Hiyerarşisi & Bilişsel Odak Tasarımı • Anonim Öğrenci Paneli",
+                "Visual Information Hierarchy & Focus-First Ergonomics • Anonymized Student Dashboard"
+              )}
+            </span>
+          </div>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+            {t(lang, "Öğrenci Soru Yükleme ve Ders Paneli", "Student Question-Upload Dashboard")}
+          </h1>
+          <p className="text-xs text-slate-600">
+            {t(
+              lang,
+              "Öğrenci ad-soyadı hiçbir alanda açık olarak gösterilmez; tüm sorular STD-XX anonim kodlarıyla takip edilir. Canlı ders odası %100 reklamsızdır.",
+              "Student real names are never displayed publicly; all questions are tracked via anonymous STD-XX codes. Live tutoring rooms remain 100% ad-free."
+            )}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/materials"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-teal-700" />
+            {t(lang, "Hint-First Föyler", "Hint-First Sheets")}
+          </Link>
+          <Link
+            href="/assessment"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            {t(lang, "Anonim Veli İzni & Testler", "Anon Consent & Tests")}
+          </Link>
+        </div>
+      </div>
+
+      {/* Main Layout */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Primary Learning & Upload Column */}
+        <div className="lg:col-span-8 space-y-6">
+          <div className="wf-only w-full items-center justify-between rounded border-2 border-slate-900 bg-slate-100 px-3 py-1.5 font-mono text-[11px] font-bold text-slate-900">
+            <span>PRIMARY LEARNING WORKSPACE (FOCUS ZONE • ZERO ADS)</span>
+            <span>8 / 12 COLS</span>
+          </div>
+
+          <QuestionUploadForm onCreated={loadQuestions} />
+
+          {/* Upcoming Small-Group Live Sessions */}
+          <div className="wf-card rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-teal-700" />
+                {t(
+                  lang,
+                  "Küçük Grup Canlı Oturumları (1 Mentor : 2–3 Anonim Öğrenci)",
+                  "Small-Group Live Sessions (1 Tutor : 2–3 Anonymized Students)"
+                )}
+              </h2>
+              <span className="text-[11px] font-semibold text-slate-500">45 min / session</span>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="rounded bg-teal-700 px-2 py-0.5 text-white">
+                    {t(lang, "Şimdi Canlı", "Live Now")}
+                  </span>
+                  <span className="text-slate-600">Interactive Graph Board</span>
+                </div>
+                <div className="text-xs font-bold text-slate-900">
+                  {t(lang, "Polinomlarda Bölme & Kalan Teoremi", "Polynomial Division & Remainder Theorem")}
+                </div>
+                <div className="text-[11px] text-slate-600">
+                  Mentor: Kerem Anıl Kol • STD-01, STD-05 (2/3)
+                </div>
+                <Link
+                  href="/room?questionId=1"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Video className="h-3.5 w-3.5" />
+                  {t(lang, "Reklamsız Odaya Katıl", "Join Ad-Free Live Room")}
+                </Link>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="rounded bg-slate-200 px-2 py-0.5 text-slate-700">
+                    {t(lang, "Planlı • 19:00", "Scheduled • 19:00")}
+                  </span>
+                  <span className="text-slate-600">Hint-First Protocol</span>
+                </div>
+                <div className="text-xs font-bold text-slate-900">
+                  {t(lang, "Bileşke & Ters Fonksiyon Soru Çözümü", "Composite & Inverse Function Workshop")}
+                </div>
+                <div className="text-[11px] text-slate-600">
+                  Mentor: Ayça Gökmen • STD-02, STD-04 (2/3)
+                </div>
+                <Link
+                  href="/room?questionId=2"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {t(lang, "Oda Önizlemesi", "Preview Live Room")}
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Anonymized Live Question Pool */}
+          <div className="wf-card rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900">
+                {t(lang, "Canlı Soru Havuzu (Anonim Kodlu)", "Live Question Pool (Anonymized)")}
+              </h2>
+              <span className="text-xs text-slate-500">
+                {questions.length} {t(lang, "soru", "questions")}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {questions.slice(0, 6).map((q) => (
+                <div
+                  key={q.id}
+                  className="flex flex-col gap-3 rounded-xl border border-slate-200 p-3 sm:flex-row sm:items-center"
+                >
+                  <img
+                    src={q.image_data}
+                    alt={q.title}
+                    className="h-20 w-32 shrink-0 rounded-lg border border-slate-200 bg-slate-50 object-cover"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono font-bold text-white">
+                        {q.student_code}
+                      </span>
+                      <span className="rounded bg-teal-50 px-2 py-0.5 font-semibold text-teal-800 border border-teal-200">
+                        {TOPIC_LABELS[q.topic]?.[lang] ?? q.topic}
+                      </span>
+                      <span className="rounded bg-amber-50 px-2 py-0.5 font-semibold text-amber-900 border border-amber-200">
+                        {STUCK_CATEGORY_LABELS[q.stuck_category]?.[lang]}
+                      </span>
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                        {STATUS_LABELS[q.status]?.[lang] ?? q.status}
+                      </span>
+                    </div>
+                    <div className="truncate text-xs font-bold text-slate-900">
+                      {q.title}
+                    </div>
+                    <p className="line-clamp-2 text-[11px] text-slate-600">
+                      <strong className="text-slate-700">
+                        {t(lang, "Takıldığı yer:", "Stuck point:")}
+                      </strong>{" "}
+                      {q.stuck_point}
+                    </p>
+                    <div className="text-[11px] text-slate-500">
+                      {q.grade} • {DIFFICULTY_LABELS[q.difficulty]?.[lang]}
+                      {q.assigned_tutor ? ` • Mentor: ${q.assigned_tutor}` : ""}
+                    </div>
+                  </div>
+                  <Link
+                    href={`/room?questionId=${q.id}`}
+                    className="shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    {t(lang, "Tahtada Aç", "Open on Board")}
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Side Rail: Privacy Notice + Clearly Scoped Phase 2 Sustainability Preview */}
+        <aside className="lg:col-span-4 space-y-4">
+          <div className="wf-card rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+              <Lock className="h-4 w-4 text-emerald-700" />
+              {t(lang, "Çocuk Güvenliği & Anonimlik Garantisi", "Child Safety & Anonymity Guarantee")}
+            </div>
+            <ul className="space-y-1.5 text-[11px] text-emerald-900 leading-relaxed">
+              <li>• {t(lang, "Öğrenci ve veli ad-soyadları ekranda asla açık yayınlanmaz.", "Student and guardian real names are never displayed publicly.")}</li>
+              <li>• {t(lang, "Tüm etkileşimler 1 Mentor : 2–3 Öğrenci küçük grup formatındadır.", "All sessions run in moderated 1 Tutor : 2–3 Student groups.")}</li>
+              <li>• {t(lang, "Kişisel telefon veya sosyal medya paylaşımı kesinlikle yasaktır.", "Personal phone or social media exchange is strictly prohibited.")}</li>
+            </ul>
+          </div>
+
+          <div className="wf-zone rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/40 p-4 space-y-4">
+            <div className="space-y-1 border-b border-amber-200/80 pb-3">
+              <div className="inline-flex items-center gap-1.5 rounded bg-amber-100 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-900">
+                <Sparkles className="h-3 w-3" />
+                {t(lang, "FAZ 2 • Sürdürülebilirlik Konsept Alanı", "PHASE 2 • Sustainability Concept Rail")}
+              </div>
+              <h2 className="text-sm font-bold text-slate-900 pt-1">
+                {t(lang, "Pilot Sonrası Destekçi Modeli (İzole)", "Post-Pilot Partner Model (Isolated)")}
+              </h2>
+              <p className="text-[11px] leading-relaxed text-slate-600">
+                {t(
+                  lang,
+                  "8 haftalık pilot %100 gönüllü yürütülür. Uzun vadeli sürdürülebilirlik için vakıf/yayınevi destek kartları ana çalışma akışından ayrı bu yan kolonda konumlandırılmıştır.",
+                  "The 8-week pilot runs 100% on volunteer effort. For post-pilot sustainability, verified educational partner cards are isolated here and never enter Live Rooms."
+                )}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              {FUTURE_PARTNER_CONCEPTS.map((sp) => (
+                <div
+                  key={sp.name}
+                  className="wf-card rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">{sp.name}</span>
+                    <HeartHandshake className="h-4 w-4 text-teal-700 shrink-0" />
+                  </div>
+                  <div className="inline-block rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                    {lang === "tr" ? sp.categoryTr : sp.categoryEn}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-600">
+                    {lang === "tr" ? sp.descTr : sp.descEn}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3 text-[11px] text-slate-600 flex items-start gap-2">
+              <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
+              <span>
+                {t(
+                  lang,
+                  "Canlı Soru Çözüm Odasında sıfır sponsor alanı bulunur — bilişsel odak önceliğimizdir.",
+                  "Zero partner banners ever appear inside Live Question-Solving Rooms."
+                )}
+              </span>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
