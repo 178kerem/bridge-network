@@ -10,11 +10,18 @@ import {
   Copy,
   Database,
   ExternalLink,
+  FileQuestion,
   Lightbulb,
   Link2,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   PenTool,
   Play,
@@ -51,6 +58,11 @@ function LiveRoomContent() {
   const urlQuestionId = Number(searchParams.get("questionId") ?? "0");
   const urlRoom = searchParams.get("room") ?? "";
   const urlRole = searchParams.get("role") === "student" ? "student" : "tutor";
+
+  // Collapsible Side Panels (Desktop) + Touch Tab Switcher (Mobile/Tablet)
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [mobileTab, setMobileTab] = useState<"board" | "question" | "chat">("board");
 
   // Questions & Per-Question Whiteboard State
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
@@ -127,14 +139,12 @@ function LiveRoomContent() {
     chatRef.current = chatMessages;
   }, [chatMessages]);
 
-  // Sync URL ?questionId= changes (e.g., clicking "Tahtada Aç" from Dashboard or Tutor Board)
   useEffect(() => {
     if (urlQuestionId > 0) {
       setSelectedId(urlQuestionId);
     }
   }, [urlQuestionId]);
 
-  // Load questions + reactive updates from DB (including Supabase Realtime updates!)
   useEffect(() => {
     const syncFromDb = () => {
       const list = dbStore.listQuestions();
@@ -150,7 +160,6 @@ function LiveRoomContent() {
         setSelectedId(targetId);
       }
 
-      // If connected to Supabase Realtime and NOT in local solo edit, refresh this question's board
       if (cloudStatus === "connected") {
         const qObj = list.find((q) => q.id === targetId) ?? null;
         const stored = dbStore.getQuestionBoard(targetId, qObj);
@@ -163,7 +172,6 @@ function LiveRoomContent() {
     return subscribeDatabase(syncFromDb);
   }, [urlQuestionId, cloudStatus]);
 
-  // Load the DEDICATED whiteboard & chat whenever selectedId changes!
   useEffect(() => {
     const qList = dbStore.listQuestions();
     const qObj = qList.find((q) => q.id === selectedId) ?? remoteQuestion ?? null;
@@ -173,7 +181,6 @@ function LiveRoomContent() {
     setCompletedBanner("");
   }, [selectedId, remoteQuestion]);
 
-  // Auto-join ONLY when opened via an explicit invite link (?room=KOPRU-XXXX&role=student)
   useEffect(() => {
     if (urlRoom && !autoJoinedRef.current) {
       autoJoinedRef.current = true;
@@ -397,7 +404,6 @@ function LiveRoomContent() {
     setLiveStatusNote("");
   };
 
-  // Every edit persists specifically to THIS question's dedicated DB board!
   const handleBoardChange = (next: BoardSnapshot) => {
     setBoardSnapshot(next);
     dbStore.saveQuestionBoard(selectedId, next, chatMessages);
@@ -538,25 +544,100 @@ function LiveRoomContent() {
   )}%22`;
 
   const canEditBoard = role === "tutor" || allowStudentDraw;
+  const isFocusMode = !showLeftPanel && !showRightPanel;
+
+  const toggleFocusMode = () => {
+    if (isFocusMode) {
+      setShowLeftPanel(true);
+      setShowRightPanel(true);
+    } else {
+      setShowLeftPanel(false);
+      setShowRightPanel(false);
+    }
+  };
+
+  const boardColSpan =
+    showLeftPanel && showRightPanel
+      ? "xl:col-span-6"
+      : showLeftPanel || showRightPanel
+      ? "xl:col-span-9"
+      : "xl:col-span-12";
 
   return (
     <div className="space-y-4">
       {/* Ad-Free & Per-Question DB Status Header */}
-      <div className="wf-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/70 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-xs font-bold text-white">
+      <div className="wf-card flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 to-teal-50/60 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-xs font-bold text-white shadow-xs">
             <ShieldCheck className="h-3.5 w-3.5" />
-            {t(lang, "%100 REKLAMSIZ CANLI DERS ODASI", "100% AD-FREE LIVE CLASSROOM")}
+            {t(lang, "%100 REKLAMSIZ CANLI ODA", "100% AD-FREE LIVE ROOM")}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-teal-900 border border-teal-200">
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-teal-900 border border-teal-200">
             <Database className="h-3 w-3 text-teal-700" />
-            {t(lang, `Soru #${selectedId} Özel Tahtası`, `Question #${selectedId} Dedicated Board`)}{" "}
-            • {cloudStatus === "connected" ? "Supabase Cloud" : "Local DB"}
+            {t(lang, `Soru #${selectedId}`, `Q #${selectedId}`)} •{" "}
+            {cloudStatus === "connected" ? "Supabase" : "Local DB"}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Desktop Collapsible Panel & Focus Mode Controls */}
+          <div className="hidden xl:flex items-center gap-1 rounded-xl border border-emerald-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setShowLeftPanel((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                showLeftPanel
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+              title={t(lang, "Sol Soru Panelini Aç/Kapat", "Toggle Left Question Panel")}
+            >
+              {showLeftPanel ? (
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              )}
+              <span>{t(lang, "Soru", "Question")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowRightPanel((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                showRightPanel
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+              title={t(lang, "Sağ Sohbet & İpucu Panelini Aç/Kapat", "Toggle Right Chat & Hint Panel")}
+            >
+              {showRightPanel ? (
+                <PanelRightClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelRightOpen className="h-3.5 w-3.5" />
+              )}
+              <span>{t(lang, "Sohbet", "Chat")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleFocusMode}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+                isFocusMode
+                  ? "bg-teal-700 text-white"
+                  : "text-teal-800 hover:bg-teal-50"
+              }`}
+              title={t(lang, "Tam Tahta Odak Modu", "Full-Canvas Focus Mode")}
+            >
+              {isFocusMode ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
+              <span>{t(lang, "Odak", "Focus")}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900">
             <Clock className="h-3.5 w-3.5 text-teal-700" />
             <span>
               {mins}:{secs}
@@ -565,7 +646,7 @@ function LiveRoomContent() {
           <button
             type="button"
             onClick={() => setTimerRunning((r) => !r)}
-            className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+            className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
             title="Start / Pause 45-min Session Timer"
           >
             {timerRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -576,7 +657,7 @@ function LiveRoomContent() {
               setTimerRunning(false);
               setSecondsLeft(45 * 60);
             }}
-            className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
+            className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-slate-100"
             title="Reset Timer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -585,7 +666,7 @@ function LiveRoomContent() {
       </div>
 
       {/* Real-Time Multi-User Live Classroom Connection Bar */}
-      <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+      <div className="wf-card rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Radio
@@ -598,8 +679,8 @@ function LiveRoomContent() {
             <span className="text-xs font-bold text-slate-900">
               {t(
                 lang,
-                `Soru #${selectedId} için Gerçek Zamanlı Canlı Ders`,
-                `Real-Time Live Lesson for Question #${selectedId}`
+                `Soru #${selectedId} için Canlı Ders Bağlantısı`,
+                `Live Lesson Sync for Question #${selectedId}`
               )}
             </span>
             {liveStatus === "connected" && (
@@ -628,8 +709,8 @@ function LiveRoomContent() {
               >
                 {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copiedLink
-                  ? t(lang, "Davet Linki Kopyalandı!", "Invite Link Copied!")
-                  : t(lang, "Öğrenci Davet Linkini Kopyala", "Copy Student Invite Link")}
+                  ? t(lang, "Kopyalandı!", "Copied!")
+                  : t(lang, "Davet Linki", "Invite Link")}
               </button>
 
               {role === "tutor" && (
@@ -644,8 +725,8 @@ function LiveRoomContent() {
                 >
                   <PenTool className="h-3.5 w-3.5" />
                   {allowStudentDraw
-                    ? t(lang, "Öğrenci Çizimi: Açık", "Student Drawing: ON")
-                    : t(lang, "Öğrenci Çizimi: Kapalı", "Student Drawing: OFF")}
+                    ? t(lang, "Öğrenci Çizimi: Açık", "Student Draw: ON")
+                    : t(lang, "Öğrenci Çizimi: Kapalı", "Student Draw: OFF")}
                 </button>
               )}
 
@@ -660,8 +741,8 @@ function LiveRoomContent() {
               >
                 {voiceOpen ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                 {voiceOpen
-                  ? t(lang, "Sesli Odayı Kapat", "Close Voice Panel")
-                  : t(lang, "Canlı Sesli Dersi Aç", "Open Live Voice Room")}
+                  ? t(lang, "Sesli Odayı Kapat", "Close Voice")
+                  : t(lang, "Sesli Dersi Aç", "Open Voice")}
               </button>
 
               <button
@@ -694,8 +775,8 @@ function LiveRoomContent() {
                 type="text"
                 value={roomCodeInput}
                 onChange={(e) => setRoomCodeInput(e.target.value)}
-                placeholder={t(lang, "Oda Kodu (örn. KOPRU-4821)", "Room Code (e.g. KOPRU-4821)")}
-                className="w-44 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs uppercase focus:border-teal-600 focus:outline-none"
+                placeholder={t(lang, "Oda Kodu (KOPRU-4821)", "Room Code (KOPRU-4821)")}
+                className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs uppercase focus:border-teal-600 focus:outline-none"
               />
               <input
                 type="text"
@@ -712,14 +793,14 @@ function LiveRoomContent() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
               >
                 <Link2 className="h-3.5 w-3.5" />
-                {t(lang, "Anonim Katıl (Öğrenci)", "Join Anonymously (Student)")}
+                {t(lang, "Anonim Katıl", "Join Anon")}
               </button>
             </div>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
             <span className="font-semibold text-slate-600">
-              {t(lang, "Odadaki Katılımcılar:", "Active Participants:")}
+              {t(lang, "Katılımcılar:", "Participants:")}
             </span>
             {participants.map((p) => (
               <span
@@ -772,18 +853,62 @@ function LiveRoomContent() {
             <iframe
               src={jitsiEmbedUrl}
               allow="camera; microphone; fullscreen; display-capture; autoplay"
-              className="h-[320px] w-full border-0"
+              className="h-[300px] w-full border-0"
               title="Köprü Ağı Live Voice Classroom"
             />
           </div>
         )}
       </div>
 
-      {/* Main 3-Column Ergonomic Studio Layout */}
+      {/* Mobile & Tablet Touch-First Panel Switcher (< xl) */}
+      <div className="xl:hidden grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
+        <button
+          type="button"
+          onClick={() => setMobileTab("board")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-colors ${
+            mobileTab === "board"
+              ? "bg-teal-700 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <PenTool className="h-3.5 w-3.5" />
+          {t(lang, "Beyaz Tahta", "Whiteboard")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab("question")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-colors ${
+            mobileTab === "question"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <FileQuestion className="h-3.5 w-3.5" />
+          {t(lang, `Soru #${selectedId}`, `Q #${selectedId}`)}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileTab("chat")}
+          className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition-colors ${
+            mobileTab === "chat"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          {t(lang, `Sohbet (${chatMessages.length})`, `Chat (${chatMessages.length})`)}
+        </button>
+      </div>
+
+      {/* Main Responsive Ergonomic Studio Layout */}
       <div className="grid gap-4 xl:grid-cols-12">
-        {/* Left: Pinned Anonymized Question */}
-        <div className="xl:col-span-3 space-y-3">
-          <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        {/* Left: Collapsible Pinned Question Panel */}
+        <div
+          className={`space-y-3 xl:col-span-3 ${
+            mobileTab === "question" ? "block" : "hidden"
+          } ${showLeftPanel ? "xl:block" : "xl:hidden"}`}
+        >
+          <div className="wf-card rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wide text-slate-700">
                 {t(lang, "Sabitlenen Anonim Soru", "Pinned Anonymized Question")}
@@ -811,7 +936,7 @@ function LiveRoomContent() {
                 <img
                   src={activeQuestion.image_data}
                   alt={activeQuestion.title}
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 object-contain"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 object-contain"
                 />
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                   <span className="rounded bg-slate-900 px-2 py-0.5 font-mono font-bold text-white">
@@ -827,31 +952,40 @@ function LiveRoomContent() {
                 <p className="text-xs font-bold text-slate-900">
                   {activeQuestion.title}
                 </p>
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-950">
                   <div className="font-bold">
                     {t(lang, "Öğrencinin Takıldığı Nokta:", "Where Student Got Stuck:")}
                   </div>
-                  <p className="mt-0.5">{activeQuestion.stuck_point}</p>
+                  <p className="mt-0.5 leading-relaxed">{activeQuestion.stuck_point}</p>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Center: Per-Question Collaborative Math Whiteboard */}
-        <div className="xl:col-span-6">
+        {/* Center: Dynamic-Width Math Whiteboard */}
+        <div
+          className={`${boardColSpan} ${
+            mobileTab === "board" ? "block" : "hidden xl:block"
+          }`}
+        >
           <MathWhiteboard
             snapshot={boardSnapshot}
             onSnapshotChange={handleBoardChange}
             canEdit={canEditBoard}
             authorCode={displayCode}
             isLiveSynced={liveStatus === "connected" || cloudStatus === "connected"}
+            expanded={isFocusMode}
           />
         </div>
 
-        {/* Right: Safe Hint-First Chat & Protocol */}
-        <div className="xl:col-span-3 space-y-3">
-          <div className="wf-card flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
+        {/* Right: Collapsible Safe Hint-First Chat & Protocol Panel */}
+        <div
+          className={`space-y-3 xl:col-span-3 ${
+            mobileTab === "chat" ? "block" : "hidden"
+          } ${showRightPanel ? "xl:block" : "xl:hidden"}`}
+        >
+          <div className="wf-card flex flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wide text-slate-800 flex items-center gap-1.5">
                 <MessageSquare className="h-3.5 w-3.5 text-teal-700" />
@@ -862,11 +996,11 @@ function LiveRoomContent() {
               </span>
             </div>
 
-            <div className="h-44 overflow-y-auto space-y-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5">
+            <div className="h-48 overflow-y-auto space-y-2 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5">
               {chatMessages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`rounded-lg p-2 text-[11px] ${
+                  className={`rounded-lg p-2.5 text-[11px] ${
                     msg.isHint
                       ? "border border-amber-300 bg-amber-50 text-amber-950"
                       : msg.senderRole === "tutor"
@@ -883,7 +1017,7 @@ function LiveRoomContent() {
                       {msg.timestamp}
                     </span>
                   </div>
-                  <div className="mt-0.5 leading-snug">
+                  <div className="mt-1">
                     <MathText text={msg.text} />
                   </div>
                 </div>
@@ -932,7 +1066,7 @@ function LiveRoomContent() {
             </form>
           </div>
 
-          <div className="wf-card rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+          <div className="wf-card rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
             <div className="flex items-center gap-2">
               <Lightbulb className="h-4 w-4 text-amber-600" />
               <h2 className="text-xs font-bold uppercase tracking-wide text-slate-800">

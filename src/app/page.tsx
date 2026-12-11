@@ -287,7 +287,14 @@ export default function HomePage() {
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
               >
                 <ClipboardCheck className="h-4 w-4" />
-                {t(lang, "Pre/Post-Test & Etki", "Pre/Post-Test & Impact")}
+                {t(lang, "Pre/Post-Test & SUS", "Pre/Post-Test & SUS")}
+              </Link>
+              <Link
+                href="/guide"
+                className="inline-flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-sm font-semibold text-teal-900 hover:bg-teal-100 transition-colors"
+              >
+                <BookOpen className="h-4 w-4" />
+                {t(lang, "1 Sayfalık Quick-Start", "1-Page Quick-Start")}
               </Link>
             </div>
           </div>
@@ -327,6 +334,109 @@ export default function HomePage() {
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Week 5 Before -> After UX Improvements Showcase */}
+      <section className="wf-card rounded-2xl border border-teal-200 bg-gradient-to-br from-white via-teal-50/30 to-emerald-50/30 p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="inline-block rounded-full bg-teal-700 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              Week 5 • Before → After
+            </span>
+            <h2 className="mt-1 text-base font-bold text-slate-900">
+              {t(
+                lang,
+                "5. Hafta İyileştirmeleri ve Yeni Materyaller",
+                "Week 5 UX Improvements & New Deliverables"
+              )}
+            </h2>
+          </div>
+          <Link
+            href="/guide"
+            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            {t(lang, "Quick-Start Rehberini Aç", "Open Quick-Start Guide")}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Link
+            href="/room"
+            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
+          >
+            <div className="text-[10px] font-bold uppercase text-teal-800">
+              Before → After #1
+            </div>
+            <div className="text-xs font-bold text-slate-900">
+              {t(lang, "LaTeX Boşluk & Sürüklenebilir Formül", "LaTeX Spacing & Draggable Cards")}
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              {t(
+                lang,
+                "Sıkışık satırlar düzeltildi; canlı KaTeX önizleme, sürükle-bırak denklem kartları ve tek tıkla hizalama eklendi.",
+                "Fixed tight inline spacing; added live KaTeX preview, draggable equation cards, and auto-align."
+              )}
+            </p>
+          </Link>
+
+          <Link
+            href="/room"
+            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
+          >
+            <div className="text-[10px] font-bold uppercase text-teal-800">
+              Before → After #2
+            </div>
+            <div className="text-xs font-bold text-slate-900">
+              {t(lang, "Açılır-Kapanır Panel & Mobil Uyum", "Collapsible Panels & Mobile UI")}
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              {t(
+                lang,
+                "Masaüstünde Tam Tahta Odak Modu ve açılır-kapanır yan paneller; mobilde hamburger menü ve 3'lü dokunmatik sekme.",
+                "Desktop Focus Mode & collapsible sidebars; mobile hamburger menu & touch-first 3-tab studio."
+              )}
+            </p>
+          </Link>
+
+          <Link
+            href="/guide"
+            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
+          >
+            <div className="text-[10px] font-bold uppercase text-amber-800">
+              {t(lang, "Yeni Materyal #1", "New Material #1")}
+            </div>
+            <div className="text-xs font-bold text-slate-900">
+              {t(lang, "1 Sayfalık A4 Quick-Start Rehberi", "1-Page A4 Quick-Start Guide")}
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              {t(
+                lang,
+                "Öğrenci ve mentor için 4'er adımlı görsel kullanım + Zero-PII güvenlik kuralları tek A4 PDF sayfasında.",
+                "4-step Student & Tutor onboarding + Zero-PII safety rules formatted for single-page A4 PDF."
+              )}
+            </p>
+          </Link>
+
+          <Link
+            href="/materials"
+            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
+          >
+            <div className="text-[10px] font-bold uppercase text-amber-800">
+              {t(lang, "Yeni Materyal #2", "New Material #2")}
+            </div>
+            <div className="text-xs font-bold text-slate-900">
+              {t(lang, "Fonksiyonlar & Parabol PDF Föyleri", "Functions & Parabola PDF Sheets")}
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              {t(
+                lang,
+                "Simetri eksenli vektör parabol diyagramı, sık yapılan hatalar kutusu ve Hint-First A4 PDF baskı düzeni.",
+                "Vector parabola/function diagrams, common-pitfalls callouts, and A4 PDF Hint-First sheets."
+              )}
+            </p>
+          </Link>
         </div>
       </section>
 

@@ -43,6 +43,7 @@ export const NAV_LABELS: Record<
     liveRoom: string;
     tutorHub: string;
     materials: string;
+    guide: string;
     analytics: string;
     assessment: string;
     wireframeOn: string;
@@ -52,28 +53,30 @@ export const NAV_LABELS: Record<
   tr: {
     brand: "Köprü Ağı",
     subtitle: "Ücretsiz Canlı YKS Matematik",
-    overview: "Genel Bakış & Akış",
+    overview: "Genel Bakış",
     studentDashboard: "Öğrenci Paneli",
     liveRoom: "Canlı Oda",
     tutorHub: "Mentor & Model",
-    materials: "Hint-First Föyler",
+    materials: "PDF Föyler",
+    guide: "Quick-Start",
     analytics: "Anket & Etki",
     assessment: "İzin, Test & SUS",
-    wireframeOn: "Low-Fi Wireframe",
-    wireframeOff: "Hi-Fi Modu",
+    wireframeOn: "Low-Fi",
+    wireframeOff: "Hi-Fi",
   },
   en: {
     brand: "Bridge Network",
     subtitle: "Free Live YKS Math Tutoring",
-    overview: "Overview & Flow",
-    studentDashboard: "Student Dashboard",
+    overview: "Overview",
+    studentDashboard: "Student Hub",
     liveRoom: "Live Room",
     tutorHub: "Tutor & Model",
-    materials: "Hint-First Sheets",
+    materials: "PDF Sheets",
+    guide: "Quick-Start",
     analytics: "Survey & Impact",
-    assessment: "Consent, Tests & SUS",
-    wireframeOn: "Low-Fi Wireframe",
-    wireframeOff: "Hi-Fi Mode",
+    assessment: "Tests & SUS",
+    wireframeOn: "Low-Fi",
+    wireframeOff: "Hi-Fi",
   },
 };
 

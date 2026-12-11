@@ -3,10 +3,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  AlignStartVertical,
   Download,
   Eraser,
   Eye,
   Grid3X3,
+  GripVertical,
   Highlighter,
   Minus,
   Pen,
@@ -33,6 +35,7 @@ interface MathWhiteboardProps {
   canEdit: boolean;
   authorCode: string;
   isLiveSynced: boolean;
+  expanded?: boolean;
 }
 
 const COLORS = [
@@ -44,11 +47,11 @@ const COLORS = [
 ];
 
 const QUICK_LATEX = [
-  "P(x) = (x-2)(x+1)Q(x) + ax + b",
-  "\\Delta = b^2 - 4ac",
-  "x_{1,2} = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}",
-  "(f \\circ g)(x) = f(g(x))",
-  "T(r, k) = \\left(-\\frac{b}{2a},\\; f(r)\\right)",
+  { label: "Polinom Bölme", expr: "P(x) = (x - 2)(x + 1)\\cdot Q(x) + ax + b" },
+  { label: "Diskriminant", expr: "\\Delta = b^2 - 4ac" },
+  { label: "Kök Formülü", expr: "x_{1,2} = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}" },
+  { label: "Bileşke", expr: "(f \\circ g)(x) = f\\big(g(x)\\big)" },
+  { label: "Tepe Noktası", expr: "T(r, k) = \\left(-\\frac{b}{2a},\\; f(r)\\right)" },
 ];
 
 const GRAPH_PRESETS = [
@@ -64,8 +67,8 @@ export const INITIAL_BOARD_SNAPSHOT: BoardSnapshot = {
     { id: 1, a: 1, b: -4, c: 3, color: "#0f766e", label: "y = x² - 4x + 3" },
   ],
   equations: [
-    { id: 1, latex: "P(x) = (x-2)(x+1)Q(x) + ax + b", x: 24, y: 20 },
-    { id: 2, latex: "f(x) = x^2 - 4x + 3 \\Rightarrow T(2, -1)", x: 24, y: 74 },
+    { id: 1, latex: "P(x) = (x - 2)(x + 1)\\cdot Q(x) + ax + b", x: 18, y: 16 },
+    { id: 2, latex: "f(x) = x^2 - 4x + 3 \\implies T(2, -1)", x: 18, y: 74 },
   ],
 };
 
@@ -75,14 +78,21 @@ export function MathWhiteboard({
   canEdit,
   authorCode,
   isLiveSynced,
+  expanded = false,
 }: MathWhiteboardProps) {
   const { lang } = useAppContext();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
   const [tool, setTool] = useState<BoardToolType>("pen");
   const [color, setColor] = useState("#0f172a");
   const [size, setSize] = useState(3);
   const [isDrawing, setIsDrawing] = useState(false);
   const currentStrokeRef = useRef<BoardStroke | null>(null);
+
+  // Draggable LaTeX overlay tracking
+  const [draggingEqId, setDraggingEqId] = useState<number | null>(null);
+  const dragOffsetRef = useRef({ dx: 0, dy: 0 });
 
   const [coefA, setCoefA] = useState("1");
   const [coefB, setCoefB] = useState("-4");
@@ -145,7 +155,7 @@ export function MathWhiteboard({
 
       ctx.font = "10px ui-monospace, monospace";
       ctx.fillStyle = "#64748b";
-      for (let i = -14; i <= 14; i++) {
+      for (let i = -16; i <= 16; i++) {
         if (i === 0) continue;
         const tx = cx + i * STEP;
         if (tx > 24 && tx < width - 24) {
@@ -331,6 +341,68 @@ export function MathWhiteboard({
     });
   };
 
+  // Drag handlers for LaTeX formula overlays (prevents overlap & overflow)
+  const handleEqPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    eqId: number,
+    eqX: number,
+    eqY: number
+  ) => {
+    if (!canEdit) return;
+    e.stopPropagation();
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    dragOffsetRef.current = {
+      dx: e.clientX - rect.left - eqX,
+      dy: e.clientY - rect.top - eqY,
+    };
+    setDraggingEqId(eqId);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleEqPointerMove = (
+    e: React.PointerEvent<HTMLDivElement>,
+    eqId: number
+  ) => {
+    if (!canEdit || draggingEqId !== eqId) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const rect = stage.getBoundingClientRect();
+    const clampedX = Math.max(
+      8,
+      Math.min(rect.width - 140, e.clientX - rect.left - dragOffsetRef.current.dx)
+    );
+    const clampedY = Math.max(
+      8,
+      Math.min(rect.height - 48, e.clientY - rect.top - dragOffsetRef.current.dy)
+    );
+    onSnapshotChange({
+      ...snapshot,
+      equations: equations.map((item) =>
+        item.id === eqId
+          ? { ...item, x: Math.round(clampedX), y: Math.round(clampedY) }
+          : item
+      ),
+    });
+  };
+
+  const handleEqPointerUp = () => {
+    setDraggingEqId(null);
+  };
+
+  const handleAutoAlignEquations = () => {
+    if (!canEdit || equations.length === 0) return;
+    onSnapshotChange({
+      ...snapshot,
+      equations: equations.map((eq, idx) => ({
+        ...eq,
+        x: 16,
+        y: 16 + idx * 58,
+      })),
+    });
+  };
+
   const handlePlotCurve = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
@@ -352,6 +424,7 @@ export function MathWhiteboard({
     if (!canEdit) return;
     const trimmed = latexInput.trim();
     if (!trimmed) return;
+    const nextY = 16 + ((equations.length * 58) % 290);
     onSnapshotChange({
       ...snapshot,
       equations: [
@@ -359,8 +432,8 @@ export function MathWhiteboard({
         {
           id: Date.now(),
           latex: trimmed,
-          x: 24 + ((equations.length * 22) % 220),
-          y: 24 + ((equations.length * 48) % 260),
+          x: 16,
+          y: nextY,
         },
       ],
     });
@@ -377,9 +450,9 @@ export function MathWhiteboard({
   };
 
   return (
-    <div className="wf-card flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm">
+    <div className="wf-card flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-2">
         <div className="flex flex-wrap items-center gap-1">
           {!canEdit ? (
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-1.5 text-xs font-bold text-amber-950">
@@ -406,7 +479,7 @@ export function MathWhiteboard({
                     onClick={() => setTool(item.id)}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                       tool === item.id
-                        ? "bg-slate-900 text-white"
+                        ? "bg-slate-900 text-white shadow-xs"
                         : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
                     }`}
                   >
@@ -433,7 +506,7 @@ export function MathWhiteboard({
                 ))}
               </div>
 
-              <div className="mx-1 h-5 w-px bg-slate-300" />
+              <div className="mx-1 h-5 w-px bg-slate-300 hidden sm:block" />
 
               <input
                 type="range"
@@ -452,14 +525,14 @@ export function MathWhiteboard({
           {isLiveSynced && (
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-bold text-emerald-900 border border-emerald-300">
               <Radio className="h-3 w-3 animate-pulse text-emerald-700" />
-              LIVE P2P
+              LIVE
             </span>
           )}
 
           {canEdit && (
             <>
               <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
-                <Grid3X3 className="mx-1.5 h-3.5 w-3.5 text-slate-500" />
+                <Grid3X3 className="mx-1.5 h-3.5 w-3.5 text-slate-500 hidden sm:block" />
                 {(
                   [
                     ["cartesian", t(lang, "Koordinat", "Cartesian")],
@@ -481,6 +554,17 @@ export function MathWhiteboard({
                   </button>
                 ))}
               </div>
+
+              {equations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleAutoAlignEquations}
+                  title={t(lang, "Denklemleri Düzenli Hizala", "Auto-Align Equations")}
+                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 hover:bg-teal-50 hover:text-teal-800"
+                >
+                  <AlignStartVertical className="h-3.5 w-3.5" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -524,7 +608,7 @@ export function MathWhiteboard({
 
       {/* Live Function / Parabola Graph Plotter Bar */}
       {canEdit && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-teal-50/50 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-teal-50/40 px-3 py-2 text-xs">
           <form onSubmit={handlePlotCurve} className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 font-bold text-teal-900">
               <Activity className="h-3.5 w-3.5" />
@@ -592,53 +676,70 @@ export function MathWhiteboard({
         </div>
       )}
 
-      {/* Canvas Area */}
-      <div className="relative w-full overflow-hidden bg-white">
+      {/* Interactive Canvas Stage */}
+      <div ref={stageRef} className="relative w-full overflow-hidden bg-white">
         <span className="wf-only absolute right-3 top-3 z-10 rounded border border-slate-900 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-900">
           REAL-TIME COLLABORATIVE MATH WHITEBOARD (100% AD-FREE)
         </span>
 
         <canvas
           ref={canvasRef}
-          width={920}
-          height={490}
+          width={960}
+          height={520}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={handlePointerUp}
-          className={`block h-[400px] w-full touch-none md:h-[455px] ${
-            canEdit ? "cursor-crosshair" : "cursor-default"
-          }`}
+          className={`block w-full touch-none ${
+            expanded ? "h-[460px] md:h-[560px]" : "h-[380px] sm:h-[430px] md:h-[470px]"
+          } ${canEdit ? "cursor-crosshair" : "cursor-default"}`}
         />
 
+        {/* Draggable, Cleanly Spaced LaTeX Equation Cards */}
         {equations.map((eq) => (
           <div
             key={eq.id}
             style={{ left: eq.x, top: eq.y }}
-            className="group absolute z-10 flex items-center gap-2 rounded-lg border border-teal-300 bg-white/95 px-2.5 py-1 text-sm shadow-sm"
+            onPointerDown={(e) => handleEqPointerDown(e, eq.id, eq.x, eq.y)}
+            onPointerMove={(e) => handleEqPointerMove(e, eq.id)}
+            onPointerUp={handleEqPointerUp}
+            className={`group absolute z-10 flex max-w-[calc(100%-24px)] items-center gap-2 rounded-xl border bg-white/95 px-3 py-1.5 text-sm shadow-sm backdrop-blur-xs transition-shadow ${
+              draggingEqId === eq.id
+                ? "border-teal-600 shadow-md ring-2 ring-teal-200 cursor-grabbing"
+                : canEdit
+                ? "border-teal-300/90 hover:border-teal-500 cursor-grab"
+                : "border-teal-200"
+            }`}
           >
-            <MathText text={`$${eq.latex}$`} />
+            {canEdit && (
+              <GripVertical className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-teal-700" />
+            )}
+            <div className="overflow-x-auto py-0.5">
+              <MathText text={`$${eq.latex}$`} />
+            </div>
             {canEdit && (
               <button
                 type="button"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() =>
                   onSnapshotChange({
                     ...snapshot,
                     equations: equations.filter((item) => item.id !== eq.id),
                   })
                 }
-                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-rose-600"
+                className="shrink-0 rounded-md p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                title="Remove equation"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
         ))}
       </div>
 
-      {/* Bottom LaTeX Formula Insertion Bar */}
+      {/* Bottom LaTeX Formula Insertion Bar + Live KaTeX Preview */}
       {canEdit && (
-        <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2">
+        <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2.5">
           <form onSubmit={handleAddEquation} className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
               <Sigma className="h-4 w-4 text-teal-700" />
@@ -649,7 +750,7 @@ export function MathWhiteboard({
               value={latexInput}
               onChange={(e) => setLatexInput(e.target.value)}
               placeholder="e.g. f(x) = x^2 - 4x + 3"
-              className="min-w-[180px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs focus:border-teal-600 focus:outline-none"
+              className="min-w-[170px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs focus:border-teal-600 focus:outline-none"
             />
             <button
               type="submit"
@@ -660,18 +761,27 @@ export function MathWhiteboard({
             </button>
           </form>
 
+          {latexInput.trim() && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-200/80 bg-white px-3 py-1.5 text-xs">
+              <span className="font-semibold text-[10px] uppercase tracking-wide text-teal-800">
+                {t(lang, "Canlı Önizleme:", "Live Preview:")}
+              </span>
+              <MathText text={`$${latexInput.trim()}$`} />
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-medium text-slate-500">
               {t(lang, "Hızlı şablon:", "Quick:")}
             </span>
-            {QUICK_LATEX.map((expr) => (
+            {QUICK_LATEX.map((item) => (
               <button
-                key={expr}
+                key={item.label}
                 type="button"
-                onClick={() => setLatexInput(expr)}
-                className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-700 hover:border-teal-500 hover:text-teal-800"
+                onClick={() => setLatexInput(item.expr)}
+                className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-teal-500 hover:text-teal-800"
               >
-                {expr.slice(0, 26)}
+                {item.label}
               </button>
             ))}
           </div>
