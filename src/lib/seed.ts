@@ -219,7 +219,7 @@ const SEED_WALLET_TRANSACTIONS: WalletTransaction[] = [
   },
   {
     id: 5,
-    tutor_name: "Pilot Mentor #4",
+    tutor_name: "Azra Helvacı",
     session_title: "Bileşke Fonksiyon Soru Çözüm Atölyesi",
     topic: "functions",
     student_count: 2,
@@ -229,6 +229,19 @@ const SEED_WALLET_TRANSACTIONS: WalletTransaction[] = [
     amount_try: 150,
     points: 75,
     created_at: "2026-11-30T19:30:00Z",
+  },
+  {
+    id: 6,
+    tutor_name: "Merve Yılmaz",
+    session_title: "Parabol Grafikleri & Simetri Ekseni Görsel Çözüm",
+    topic: "quadratics",
+    student_count: 3,
+    sponsor_name: "Anadolu Eğitim Vakfı (Model Simülasyonu)",
+    sponsor_category: "foundation",
+    duration_mins: 45,
+    amount_try: 180,
+    points: 90,
+    created_at: "2026-12-02T18:30:00Z",
   },
 ];
 

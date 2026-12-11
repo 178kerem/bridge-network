@@ -56,8 +56,22 @@ function readState(): DatabaseState {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
     }
+    const mapLegacyTutor = (name: string | null) => {
+      if (name === "Pilot Mentor #4") return "Azra Helvacı";
+      if (name === "Pilot Mentor #5") return "Merve Yılmaz";
+      return name;
+    };
+
     return {
       ...parsed,
+      questions: (parsed.questions ?? []).map((q) => ({
+        ...q,
+        assigned_tutor: mapLegacyTutor(q.assigned_tutor),
+      })),
+      wallet_transactions: (parsed.wallet_transactions ?? []).map((tr) => ({
+        ...tr,
+        tutor_name: mapLegacyTutor(tr.tutor_name) ?? tr.tutor_name,
+      })),
       question_boards: parsed.question_boards ?? {},
     } as DatabaseState;
   } catch {

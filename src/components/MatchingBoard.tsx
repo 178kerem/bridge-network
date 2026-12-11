@@ -31,8 +31,8 @@ const TUTORS = [
   "Kerem Anıl Kol",
   "Ayça Gökmen",
   "Şerife Sude Avanoğlu",
-  "Pilot Mentor #4",
-  "Pilot Mentor #5",
+  "Azra Helvacı",
+  "Merve Yılmaz",
 ];
 
 const COLUMNS: QuestionStatus[] = ["queue", "matched", "in_session", "solved"];

@@ -22,7 +22,16 @@ export function RewardWallet({ transactions }: RewardWalletProps) {
   const [selectedTutor, setSelectedTutor] = useState<string>("all");
 
   const tutors = useMemo(() => {
-    return Array.from(new Set(transactions.map((tr) => tr.tutor_name)));
+    const baseTutors = [
+      "Kerem Anıl Kol",
+      "Ayça Gökmen",
+      "Şerife Sude Avanoğlu",
+      "Azra Helvacı",
+      "Merve Yılmaz",
+    ];
+    return Array.from(
+      new Set([...baseTutors, ...transactions.map((tr) => tr.tutor_name)])
+    );
   }, [transactions]);
 
   const visibleTx = useMemo(() => {
