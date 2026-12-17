@@ -61,6 +61,65 @@ const TEAM_MEMBERS = [
   },
 ];
 
+const WEEKLY_PROGRESS = [
+  {
+    week: "Week 1",
+    status: "done" as const,
+    titleTr: "Topluluk Erişimi & İhtiyaç Anketi",
+    titleEn: "Community Outreach & Math Needs Survey",
+    summaryTr: "Üniversite gönüllü kulüpleri ve YKS gruplarıyla anket yayınlandı; en zorlanılan 3 konu belirlendi.",
+    summaryEn: "Published needs survey across university clubs & YKS groups; identified top 3 hard topics.",
+  },
+  {
+    week: "Week 2",
+    status: "done" as const,
+    titleTr: "Pedagoji, Güvenlik & İlk Ders Föyleri",
+    titleEn: "Pedagogy, Child Safety & Initial Sheets",
+    summaryTr: "Hint-First rehberi, Çocuk Güvenliği kuralları ve ilk Polinomlar/Fonksiyonlar çalışma föyleri hazırlandı.",
+    summaryEn: "Drafted Hint-First guide, Child Safety rules, and initial Polynomials & Functions sheets.",
+  },
+  {
+    week: "Week 3",
+    status: "done" as const,
+    titleTr: "v1 Wireframe, Soru Hub'ı & Canlı Tahta",
+    titleEn: "v1 Wireframes, Question Hub & Live Board",
+    summaryTr: "Low-Fi Wireframe / Hi-Fi geçişli web platformu, soru yükleme hub'ı ve 15 soruluk Pre-Test kuruldu.",
+    summaryEn: "Built Low-Fi/Hi-Fi web platform, Question-Upload Hub, and 15-question Math Pre-Test.",
+  },
+  {
+    week: "Week 4",
+    status: "done" as const,
+    titleTr: "Anonim Veli Onayı, Canlı P2P & Supabase",
+    titleEn: "Zero-PII Consent, Live P2P & Supabase DB",
+    summaryTr: "Zero-PII anonim STD-XX kodları, soru bazlı beyaz tahta, WebRTC canlı oda ve Supabase şeması eklendi.",
+    summaryEn: "Added Zero-PII STD-XX codes, per-question whiteboards, WebRTC live sync, and Supabase schema.",
+  },
+  {
+    week: "Week 5",
+    status: "done" as const,
+    titleTr: "v1.5 UX Polish: Odak Modu, Mobil & Quick-Start",
+    titleEn: "v1.5 UX Polish: Focus Mode, Mobile & Quick-Start",
+    summaryTr: "LaTeX boşluk düzeltmesi, açılır-kapanır yan paneller, mobil sekme/menü, 1 sayfa Quick-Start ve Parabol/Fonksiyon PDF föyleri.",
+    summaryEn: "LaTeX spacing polish, collapsible Focus Mode, mobile UI, 1-page Quick-Start, and PDF sheets.",
+  },
+  {
+    week: "Week 6",
+    status: "current" as const,
+    titleTr: "v1.6 Etki Ölçümü, Otomatik \\text{} & B Planı",
+    titleEn: "v1.6 Measuring Impact, Auto \\text{} & Fallback Plan",
+    summaryTr: "Türkçe LaTeX otomatik \\text{} sarmalayıcı, Hafta Sonu 20–30 dk Mikro-Slot, Asenkron Hint-First Kartları, STD-01–STD-07 ilk etki verileri ve Zero-PII CSV.",
+    summaryEn: "Auto Turkish LaTeX \\text{} wrapper, Weekend Micro-Slots, Async Hint Cards, STD-01–STD-07 metrics & Zero-PII CSV.",
+  },
+  {
+    week: "Week 7",
+    status: "upcoming" as const,
+    titleTr: "Final Ürün (v2.0) & Project Fair (25 Aralık)",
+    titleEn: "Final Product (v2.0) & Project Fair (Dec 25)",
+    summaryTr: "Son ürün dondurma, A1 Project Fair posteri, basılı Quick-Start/Föy kopyaları ve final istatistik sunumu.",
+    summaryEn: "Production freeze, A1 Project Fair poster, printed guides/sheets, and final impact presentation.",
+  },
+];
+
 const COMPARISON_ROWS = [
   {
     featureTr: "Öğrenci Maliyeti",
@@ -337,28 +396,36 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Week 5 Before -> After UX Improvements Showcase */}
-      <section className="wf-card rounded-2xl border border-teal-200 bg-gradient-to-br from-white via-teal-50/30 to-emerald-50/30 p-5 shadow-sm space-y-4">
+      {/* Week 6 (v1.6) Measuring Impact & Fallback Plan Highlights */}
+      <section className="wf-card rounded-2xl border border-teal-200 bg-gradient-to-br from-white via-teal-50/35 to-amber-50/25 p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="inline-block rounded-full bg-teal-700 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-              Week 5 • Before → After
+              Week 6 • v1.6 Measuring Impact &amp; Fallback Plan
             </span>
             <h2 className="mt-1 text-base font-bold text-slate-900">
               {t(
                 lang,
-                "5. Hafta İyileştirmeleri ve Yeni Materyaller",
-                "Week 5 UX Improvements & New Deliverables"
+                "6. Hafta Geliştirmeleri, B Planı ve İlk Etki Bulguları",
+                "Week 6 Releases, Fallback Plan & Initial Impact Evidence"
               )}
             </h2>
           </div>
-          <Link
-            href="/guide"
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-          >
-            {t(lang, "Quick-Start Rehberini Aç", "Open Quick-Start Guide")}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/analytics"
+              className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+            >
+              {t(lang, "Week 6 Etki & CSV Panosu", "Week 6 Impact & CSV")}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              href="/guide"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              {t(lang, "Quick-Start Rehberi", "Quick-Start Guide")}
+            </Link>
+          </div>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -367,76 +434,133 @@ export default function HomePage() {
             className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
           >
             <div className="text-[10px] font-bold uppercase text-teal-800">
-              Before → After #1
+              Week 6 Fix #1
             </div>
             <div className="text-xs font-bold text-slate-900">
-              {t(lang, "LaTeX Boşluk & Sürüklenebilir Formül", "LaTeX Spacing & Draggable Cards")}
+              {t(lang, "Otomatik Türkçe LaTeX \\text{}", "Auto Turkish LaTeX \\text{}")}
             </div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
               {t(
                 lang,
-                "Sıkışık satırlar düzeltildi; canlı KaTeX önizleme, sürükle-bırak denklem kartları ve tek tıkla hizalama eklendi.",
-                "Fixed tight inline spacing; added live KaTeX preview, draggable equation cards, and auto-align."
+                "x = 2 yazarsak gibi ifadelerdeki yapışma hatası otomatik \\text{} sarmalayıcısı ve canlı önizlemeyle çözüldü.",
+                "Free Turkish prose inside LaTeX (e.g., x = 2 yazarsak) is auto-wrapped in \\text{} with live preview."
               )}
             </p>
           </Link>
 
           <Link
-            href="/room"
+            href="/dashboard"
+            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400 transition-colors space-y-1.5"
+          >
+            <div className="text-[10px] font-bold uppercase text-amber-800">
+              Fallback Plan (B Planı)
+            </div>
+            <div className="text-xs font-bold text-slate-900">
+              {t(lang, "Mikro-Slot & Asenkron Hint Kartı", "Micro-Slots & Async Hint Cards")}
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+              {t(
+                lang,
+                "Deneme sınavı çakışmaları için hafta sonu 20–30 dk mikro-oturum ve aynı gün asenkron Hint-First çözüm kartı eklendi.",
+                "Added 20–30m weekend micro-slots and same-day async Hint-First solution cards for mock-exam conflicts."
+              )}
+            </p>
+          </Link>
+
+          <Link
+            href="/analytics"
             className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
           >
             <div className="text-[10px] font-bold uppercase text-teal-800">
-              Before → After #2
+              {t(lang, "İlk Etki Verileri", "Initial Impact Data")}
             </div>
             <div className="text-xs font-bold text-slate-900">
-              {t(lang, "Açılır-Kapanır Panel & Mobil Uyum", "Collapsible Panels & Mobile UI")}
+              {t(lang, "STD-01–STD-07 Skor, Katılım & SUS", "STD-01–STD-07 Scores, Attendance & SUS")}
             </div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
               {t(
                 lang,
-                "Masaüstünde Tam Tahta Odak Modu ve açılır-kapanır yan paneller; mobilde hamburger menü ve 3'lü dokunmatik sekme.",
-                "Desktop Focus Mode & collapsible sidebars; mobile hamburger menu & touch-first 3-tab studio."
+                "Eşleştirilmiş Pre→Ara/Post puan artışı, 5–6. hafta katılım çizelgesi ve v1.5 nitel öğrenci yorumları eklendi.",
+                "Paired Pre→Mid/Post gains, Weeks 5–6 attendance roster, and qualitative v1.5 student feedback live."
               )}
             </p>
           </Link>
 
           <Link
-            href="/guide"
-            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
+            href="/analytics"
+            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-emerald-400 transition-colors space-y-1.5"
           >
-            <div className="text-[10px] font-bold uppercase text-amber-800">
-              {t(lang, "Yeni Materyal #1", "New Material #1")}
+            <div className="text-[10px] font-bold uppercase text-emerald-800">
+              Zero-PII • KVKK
             </div>
             <div className="text-xs font-bold text-slate-900">
-              {t(lang, "1 Sayfalık A4 Quick-Start Rehberi", "1-Page A4 Quick-Start Guide")}
+              {t(lang, "Birleşik Week 6 CSV Önizle & İndir", "Unified Week 6 CSV Preview & Export")}
             </div>
             <p className="text-[11px] text-slate-600 leading-relaxed">
               {t(
                 lang,
-                "Öğrenci ve mentor için 4'er adımlı görsel kullanım + Zero-PII güvenlik kuralları tek A4 PDF sayfasında.",
-                "4-step Student & Tutor onboarding + Zero-PII safety rules formatted for single-page A4 PDF."
+                "Skorlar, katılım ve SUS metrikleri kişisel veri olmadan tek tabloda önizlenip CSV olarak dışa aktarılır.",
+                "Preview and export scores, attendance, and SUS in one anonymized CSV designed in line with KVKK principles."
               )}
             </p>
           </Link>
+        </div>
 
-          <Link
-            href="/materials"
-            className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-teal-400 transition-colors space-y-1.5"
-          >
-            <div className="text-[10px] font-bold uppercase text-amber-800">
-              {t(lang, "Yeni Materyal #2", "New Material #2")}
-            </div>
-            <div className="text-xs font-bold text-slate-900">
-              {t(lang, "Fonksiyonlar & Parabol PDF Föyleri", "Functions & Parabola PDF Sheets")}
-            </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+        {/* Full Weekly Progress Timeline (Week 1 -> Week 7 Project Fair) */}
+        <div className="border-t border-slate-200/80 pt-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
               {t(
                 lang,
-                "Simetri eksenli vektör parabol diyagramı, sık yapılan hatalar kutusu ve Hint-First A4 PDF baskı düzeni.",
-                "Vector parabola/function diagrams, common-pitfalls callouts, and A4 PDF Hint-First sheets."
+                "Haftalık Proje İlerleme Günlüğü (Week 1 → Week 7 Project Fair)",
+                "Weekly Project Progress Log (Week 1 → Week 7 Project Fair)"
               )}
-            </p>
-          </Link>
+            </h3>
+            <span className="font-mono text-[11px] font-semibold text-teal-800">
+              6 / 7 {t(lang, "Hafta Tamamlandı", "Weeks Completed")}
+            </span>
+          </div>
+          <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
+            {WEEKLY_PROGRESS.map((item) => (
+              <div
+                key={item.week}
+                className={`rounded-xl border p-3 text-xs space-y-1 ${
+                  item.status === "current"
+                    ? "border-teal-500 bg-teal-50/70 ring-1 ring-teal-500/30"
+                    : item.status === "done"
+                    ? "border-slate-200 bg-white"
+                    : "border-dashed border-amber-300 bg-amber-50/40"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono text-[11px] font-bold text-slate-900">
+                    {item.week}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      item.status === "current"
+                        ? "bg-teal-700 text-white"
+                        : item.status === "done"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-900"
+                    }`}
+                  >
+                    {item.status === "current"
+                      ? t(lang, "Aktif", "Active")
+                      : item.status === "done"
+                      ? t(lang, "Tamamlandı", "Done")
+                      : t(lang, "Sıradaki", "Next")}
+                  </span>
+                </div>
+                <div className="font-bold text-slate-900 leading-snug">
+                  {lang === "tr" ? item.titleTr : item.titleEn}
+                </div>
+                <p className="text-[11px] leading-snug text-slate-600">
+                  {lang === "tr" ? item.summaryTr : item.summaryEn}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
