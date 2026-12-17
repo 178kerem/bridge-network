@@ -154,11 +154,11 @@ const COMPARISON_ROWS = [
 export default function HomePage() {
   const { lang, setWireframeMode } = useAppContext();
   const [kpi, setKpi] = useState({
-    gainPoints: 20,
-    attendanceRate: 83,
-    avgSatisfaction: "4.8",
-    questionCount: 6,
-    consentCount: 6,
+    gainPoints: 25,
+    attendanceRate: 86,
+    avgSatisfaction: "5.0",
+    questionCount: 7,
+    consentCount: 7,
   });
 
   const refreshKpis = () => {
@@ -174,13 +174,12 @@ export default function HomePage() {
         ? (post.reduce((s, a) => s + a.total_score / a.total_questions, 0) / post.length) * 100
         : 0;
 
-    const totalSlots = state.attendance.length * 3;
+    const totalSlots = state.attendance.length * 2;
     const attendedSlots = state.attendance.reduce(
       (sum, r) =>
         sum +
         (r.week5_attended ? 1 : 0) +
-        (r.week6_attended ? 1 : 0) +
-        (r.week7_attended ? 1 : 0),
+        (r.week6_attended ? 1 : 0),
       0
     );
 
@@ -295,7 +294,7 @@ export default function HomePage() {
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-emerald-800 border border-emerald-200">
               <Lock className="h-3 w-3" />
-              {t(lang, "KVKK • Öğrenci & Veli Adı Gizli", "Zero-PII • Anonymous Codes")}
+              {t(lang, "KVKK İlkeleriyle Uyumlu • Zero-PII", "Designed in Line with KVKK Principles • Zero-PII")}
             </span>
           </div>
 

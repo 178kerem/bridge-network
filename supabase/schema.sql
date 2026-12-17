@@ -22,6 +22,10 @@ create table if not exists public.questions (
   created_at timestamptz not null default now()
 );
 
+-- Safe migration if upgrading an existing Supabase database
+alter table public.questions add column if not exists delivery_mode text not null default 'live_45';
+alter table public.questions add column if not exists async_hint_card jsonb;
+
 -- 2. Per-Question Dedicated Whiteboards & Safe Chat (1 board per question!)
 create table if not exists public.question_boards (
   question_id bigint primary key references public.questions(id) on delete cascade,
