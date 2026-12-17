@@ -2,8 +2,10 @@
 
 import type {
   AssessmentSubmission,
+  AsyncHintCard,
   AttendanceRecord,
   DatabaseState,
+  DeliveryMode,
   DifficultyLevel,
   ParentalConsent,
   QuestionBoardRecord,
@@ -23,7 +25,7 @@ import {
 import { createInitialDatabase, createMathQuestionSvg } from "./seed";
 import { getSupabaseClient, getSupabaseConfig } from "./supabase";
 
-const STORAGE_KEY = "kopru_agi_db_v3";
+const STORAGE_KEY = "kopru_agi_db_v4";
 const CHANGE_EVENT = "kopru_agi_db_changed";
 
 export type CloudSyncStatus = "local" | "connecting" | "connected" | "error";
@@ -51,7 +53,7 @@ function readState(): DatabaseState {
       return seeded;
     }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    if (parsed.version !== 3 || !Array.isArray(parsed.questions)) {
+    if (parsed.version !== 4 || !Array.isArray(parsed.questions)) {
       const seeded = createInitialDatabase();
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
@@ -212,7 +214,7 @@ async function pullAllFromSupabase(): Promise<void> {
   });
 
   writeState({
-    version: 3,
+    version: 4,
     questions: (qRes.data ?? []) as QuestionItem[],
     question_boards: boardsMap,
     wallet_transactions: (wRes.data ?? []) as WalletTransaction[],
@@ -374,6 +376,7 @@ export const dbStore = {
     topic: TopicKey;
     difficulty: DifficultyLevel;
     stuck_category: StuckCategory;
+    delivery_mode?: DeliveryMode;
     title: string;
     stuck_point: string;
     image_data?: string;
@@ -397,6 +400,8 @@ export const dbStore = {
       topic: input.topic,
       difficulty: input.difficulty,
       stuck_category: input.stuck_category,
+      delivery_mode: input.delivery_mode ?? "live_45",
+      async_hint_card: null,
       title: input.title.trim(),
       stuck_point: input.stuck_point.trim(),
       image_data: imageData,
@@ -418,6 +423,7 @@ export const dbStore = {
           topic: created.topic,
           difficulty: created.difficulty,
           stuck_category: created.stuck_category,
+          delivery_mode: created.delivery_mode,
           title: created.title,
           stuck_point: created.stuck_point,
           image_data: created.image_data,
@@ -431,6 +437,41 @@ export const dbStore = {
     }
 
     return created;
+  },
+
+  saveAsyncHintCard(
+    id: number,
+    card: AsyncHintCard
+  ): QuestionItem | null {
+    const state = readState();
+    let updated: QuestionItem | null = null;
+    const questions = state.questions.map((q) => {
+      if (q.id !== id) return q;
+      updated = {
+        ...q,
+        delivery_mode: q.delivery_mode ?? "async_hint",
+        async_hint_card: card,
+        status: "solved",
+        assigned_tutor: card.tutor_name,
+      };
+      return updated;
+    });
+    if (updated) {
+      writeState({ ...state, questions });
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        void supabase
+          .from("questions")
+          .update({
+            async_hint_card: card,
+            status: "solved",
+            assigned_tutor: card.tutor_name,
+          })
+          .eq("id", id)
+          .then(() => {});
+      }
+    }
+    return updated;
   },
 
   updateQuestion(

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useAppContext } from "./AppProvider";
 import {
+  DELIVERY_MODE_LABELS,
   DIFFICULTY_LABELS,
   STUCK_CATEGORY_LABELS,
   t,
@@ -18,6 +19,7 @@ import {
 } from "@/lib/i18n";
 import { dbStore } from "@/lib/store";
 import type {
+  DeliveryMode,
   DifficultyLevel,
   QuestionItem,
   StuckCategory,
@@ -37,6 +39,7 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
   const [topic, setTopic] = useState<TopicKey>("functions");
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("intermediate");
   const [stuckCategory, setStuckCategory] = useState<StuckCategory>("concept_gap");
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("live_45");
   const [title, setTitle] = useState("");
   const [stuckPoint, setStuckPoint] = useState("");
   const [imageData, setImageData] = useState<string>("");
@@ -88,6 +91,7 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
       topic,
       difficulty,
       stuck_category: stuckCategory,
+      delivery_mode: deliveryMode,
       title,
       stuck_point: stuckPoint,
       image_data: imageData,
@@ -227,6 +231,33 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
               }`}
             >
               {STUCK_CATEGORY_LABELS[cat][lang]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Fallback Plan Flexible Delivery Selector */}
+      <div>
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+          {t(
+            lang,
+            "Katılım Tercihi (Deneme Sınavı Çakışmaları İçin B Planı Seçenekleri)",
+            "Session Format (Fallback Plan Options for Mock-Exam Conflicts)"
+          )}
+        </label>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {(Object.keys(DELIVERY_MODE_LABELS) as DeliveryMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setDeliveryMode(mode)}
+              className={`rounded-lg border px-2.5 py-2 text-left text-[11px] font-semibold transition-colors ${
+                deliveryMode === mode
+                  ? "border-teal-700 bg-teal-50 text-teal-950 ring-1 ring-teal-600"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-teal-300"
+              }`}
+            >
+              {DELIVERY_MODE_LABELS[mode][lang]}
             </button>
           ))}
         </div>

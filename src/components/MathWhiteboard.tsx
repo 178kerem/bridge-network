@@ -22,6 +22,7 @@ import {
 import { useAppContext } from "./AppProvider";
 import { MathText } from "./MathText";
 import { t } from "@/lib/i18n";
+import { autoWrapTurkishLatex } from "@/lib/latexHelper";
 import type {
   BoardGridType,
   BoardSnapshot,
@@ -47,6 +48,7 @@ const COLORS = [
 ];
 
 const QUICK_LATEX = [
+  { label: "Türkçe + Denklem", expr: "x = 2 yazarsak P(2) = 5 bulunur" },
   { label: "Polinom Bölme", expr: "P(x) = (x - 2)(x + 1)\\cdot Q(x) + ax + b" },
   { label: "Diskriminant", expr: "\\Delta = b^2 - 4ac" },
   { label: "Kök Formülü", expr: "x_{1,2} = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}" },
@@ -97,7 +99,8 @@ export function MathWhiteboard({
   const [coefA, setCoefA] = useState("1");
   const [coefB, setCoefB] = useState("-4");
   const [coefC, setCoefC] = useState("3");
-  const [latexInput, setLatexInput] = useState("P(2) = 2a + b = 5");
+  const [latexInput, setLatexInput] = useState("x = 2 yazarsak P(2) = 5 bulunur");
+  const latexPreview = autoWrapTurkishLatex(latexInput.trim());
 
   const STEP = 28;
   const { gridType, strokes, curves, equations } = snapshot;
@@ -424,6 +427,7 @@ export function MathWhiteboard({
     if (!canEdit) return;
     const trimmed = latexInput.trim();
     if (!trimmed) return;
+    const { formatted } = autoWrapTurkishLatex(trimmed);
     const nextY = 16 + ((equations.length * 58) % 290);
     onSnapshotChange({
       ...snapshot,
@@ -431,7 +435,7 @@ export function MathWhiteboard({
         ...equations,
         {
           id: Date.now(),
-          latex: trimmed,
+          latex: formatted,
           x: 16,
           y: nextY,
         },
@@ -762,11 +766,18 @@ export function MathWhiteboard({
           </form>
 
           {latexInput.trim() && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-teal-200/80 bg-white px-3 py-1.5 text-xs">
-              <span className="font-semibold text-[10px] uppercase tracking-wide text-teal-800">
-                {t(lang, "Canlı Önizleme:", "Live Preview:")}
-              </span>
-              <MathText text={`$${latexInput.trim()}$`} />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-teal-200/80 bg-white px-3 py-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-[10px] uppercase tracking-wide text-teal-800">
+                  {t(lang, "Canlı Önizleme:", "Live Preview:")}
+                </span>
+                <MathText text={`$${latexPreview.formatted}$`} />
+              </div>
+              {latexPreview.autoWrapped && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 border border-emerald-200">
+                  ✓ {t(lang, "Otomatik \\text{} aktif", "Auto \\text{} active")}
+                </span>
+              )}
             </div>
           )}
 

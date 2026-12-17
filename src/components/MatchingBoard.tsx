@@ -7,12 +7,15 @@ import {
   CheckCircle2,
   Download,
   Kanban,
+  Lightbulb,
   Table2,
   UserCheck,
   Video,
+  X,
 } from "lucide-react";
 import { useAppContext } from "./AppProvider";
 import {
+  DELIVERY_MODE_LABELS,
   DIFFICULTY_LABELS,
   STATUS_LABELS,
   STUCK_CATEGORY_LABELS,
@@ -42,6 +45,31 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
   const [viewMode, setViewMode] = useState<"kanban" | "table">("kanban");
   const [topicFilter, setTopicFilter] = useState<TopicKey | "all">("all");
   const [activeTutor, setActiveTutor] = useState(TUTORS[0]);
+  const [asyncDraftQ, setAsyncDraftQ] = useState<QuestionItem | null>(null);
+  const [hint1Draft, setHint1Draft] = useState("");
+  const [hint2Draft, setHint2Draft] = useState("");
+  const [solutionDraft, setSolutionDraft] = useState("");
+
+  const openAsyncModal = (q: QuestionItem) => {
+    setAsyncDraftQ(q);
+    setHint1Draft(q.async_hint_card?.hint1 ?? "");
+    setHint2Draft(q.async_hint_card?.hint2 ?? "");
+    setSolutionDraft(q.async_hint_card?.solution ?? "");
+  };
+
+  const handleSaveAsyncCard = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!asyncDraftQ || !hint1Draft.trim() || !solutionDraft.trim()) return;
+    dbStore.saveAsyncHintCard(asyncDraftQ.id, {
+      hint1: hint1Draft.trim(),
+      hint2: hint2Draft.trim() || "Verilenleri denklemde yerine koyarak ilk adımı kur.",
+      solution: solutionDraft.trim(),
+      tutor_name: activeTutor,
+      created_at: new Date().toISOString(),
+    });
+    setAsyncDraftQ(null);
+    onUpdated();
+  };
 
   const filtered =
     topicFilter === "all"
@@ -218,8 +246,15 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
                         {q.title}
                       </div>
 
-                      <div className="inline-block rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 border border-amber-200">
-                        {STUCK_CATEGORY_LABELS[q.stuck_category]?.[lang]}
+                      <div className="flex flex-wrap gap-1">
+                        <span className="inline-block rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 border border-amber-200">
+                          {STUCK_CATEGORY_LABELS[q.stuck_category]?.[lang]}
+                        </span>
+                        {q.delivery_mode && q.delivery_mode !== "live_45" && (
+                          <span className="inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 border border-indigo-200">
+                            {DELIVERY_MODE_LABELS[q.delivery_mode][lang]}
+                          </span>
+                        )}
                       </div>
 
                       <p className="line-clamp-2 text-[11px] text-slate-600">
@@ -237,14 +272,25 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
 
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         {col === "queue" && (
-                          <button
-                            type="button"
-                            onClick={() => updateQuestion(q.id, "matched", activeTutor)}
-                            className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
-                          >
-                            <UserCheck className="h-3 w-3" />
-                            {t(lang, "Soruyu Üstlen", "Claim Question")}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => updateQuestion(q.id, "matched", activeTutor)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-slate-900 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800"
+                            >
+                              <UserCheck className="h-3 w-3" />
+                              {t(lang, "Üstlen", "Claim")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openAsyncModal(q)}
+                              className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                              title={t(lang, "Aynı Gün Asenkron Hint-First Kartı Yaz", "Write Same-Day Async Hint Card")}
+                            >
+                              <Lightbulb className="h-3 w-3" />
+                              {t(lang, "Kart", "Card")}
+                            </button>
+                          </>
                         )}
 
                         {col === "matched" && (
@@ -353,6 +399,89 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Fallback Plan: Same-Day Async Hint-First Card Composer Modal */}
+      {asyncDraftQ && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveAsyncCard}
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-xl space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <div>
+                <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-950">
+                  B PLANI • ASENKRON HİNT-FİRST KARTI
+                </span>
+                <h3 className="mt-1 text-sm font-bold text-slate-900">
+                  #{asyncDraftQ.id} ({asyncDraftQ.student_code}) — {asyncDraftQ.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAsyncDraftQ(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                1. İpucu (Kavramsal Yönlendirme — $LaTeX$ destekli) *
+              </label>
+              <textarea
+                required
+                rows={2}
+                value={hint1Draft}
+                onChange={(e) => setHint1Draft(e.target.value)}
+                placeholder="Örn: Önce bölen olan $x^2 - x - 2$ ifadesini çarpanlarına ayır."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                2. İpucu (İlk Adım Stratejisi)
+              </label>
+              <textarea
+                rows={2}
+                value={hint2Draft}
+                onChange={(e) => setHint2Draft(e.target.value)}
+                placeholder="Örn: $x = 2$ yazarsak $2a + b = 5$ elde edilir."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Adım Adım Doğrulanmış Çözüm *
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={solutionDraft}
+                onChange={(e) => setSolutionDraft(e.target.value)}
+                placeholder="1. ...&#10;2. ..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setAsyncDraftQ(null)}
+                className="rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700"
+              >
+                {t(lang, "Vazgeç", "Cancel")}
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800"
+              >
+                {t(lang, "Kartı Öğrenciye Gönder (Çözüldü)", "Publish Async Hint Card")}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

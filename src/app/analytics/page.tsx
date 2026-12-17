@@ -4,13 +4,20 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   CheckCircle2,
+  Clock,
   Download,
   Edit3,
+  FileSpreadsheet,
+  Layers,
+  Lightbulb,
+  MessageSquareQuote,
   Printer,
   Save,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Users,
+  X,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
 import { t } from "@/lib/i18n";
@@ -18,6 +25,7 @@ import { dbStore, subscribeDatabase } from "@/lib/store";
 import type {
   AssessmentSubmission,
   AttendanceRecord,
+  QuestionItem,
   SatisfactionResponse,
   SurveyTopic,
 } from "@/types";
@@ -25,11 +33,13 @@ import type {
 export default function AnalyticsPage() {
   const { lang } = useAppContext();
   const [topics, setTopics] = useState<SurveyTopic[]>([]);
+  const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [assessments, setAssessments] = useState<AssessmentSubmission[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [satisfaction, setSatisfaction] = useState<SatisfactionResponse[]>([]);
 
   const [editMode, setEditMode] = useState(false);
+  const [csvPreviewOpen, setCsvPreviewOpen] = useState(false);
   const [respondentsDraft, setRespondentsDraft] = useState(42);
   const [votesDraft, setVotesDraft] = useState<Record<string, number>>({});
   const [savedBanner, setSavedBanner] = useState("");
@@ -37,6 +47,7 @@ export default function AnalyticsPage() {
   const loadAll = () => {
     const surveyList = dbStore.listSurveyTopics();
     setTopics(surveyList);
+    setQuestions(dbStore.listQuestions());
     setAssessments(dbStore.listAssessments());
     setAttendance(dbStore.listAttendance());
     setSatisfaction(dbStore.listSatisfaction());
@@ -58,10 +69,12 @@ export default function AnalyticsPage() {
   const totalRespondents = topics[0]?.total_respondents ?? 42;
   const topThree = topics.slice(0, 3);
 
-  // Paired Pre-Test vs Post-Test Metrics (Strictly Anonymized by student_code)
-  const pairedData = useMemo(() => {
+  // Unified Anonymized Cohort Matrix (Scores + Attendance + SUS/Satisfaction)
+  const unifiedRows = useMemo(() => {
     const preMap = new Map<string, AssessmentSubmission>();
     const postMap = new Map<string, AssessmentSubmission>();
+    const attMap = new Map(attendance.map((a) => [a.student_code, a]));
+    const satMap = new Map<string, SatisfactionResponse>();
 
     assessments.forEach((a) => {
       if (a.test_type === "pretest" && !preMap.has(a.student_code)) {
@@ -72,41 +85,84 @@ export default function AnalyticsPage() {
       }
     });
 
-    const codes = Array.from(new Set([...preMap.keys(), ...postMap.keys()])).sort();
+    satisfaction.forEach((s) => {
+      if (s.respondent_role === "student" && !satMap.has(s.participant_code)) {
+        satMap.set(s.participant_code, s);
+      }
+    });
+
+    const codes = Array.from(
+      new Set([...preMap.keys(), ...postMap.keys(), ...attMap.keys()])
+    ).sort();
+
     return codes.map((code) => {
       const pre = preMap.get(code);
       const post = postMap.get(code);
+      const att = attMap.get(code);
+      const sat = satMap.get(code);
+
       const prePct = pre
         ? Math.round((pre.total_score / Math.max(1, pre.total_questions)) * 100)
         : null;
       const postPct = post
         ? Math.round((post.total_score / Math.max(1, post.total_questions)) * 100)
         : null;
+
+      const w5 = att?.week5_attended ?? false;
+      const w6 = att?.week6_attended ?? false;
+      const w7 = att?.week7_attended ?? false;
+      const w56Rate = Math.round((((w5 ? 1 : 0) + (w6 ? 1 : 0)) / 2) * 100);
+
       return {
         student_code: code,
-        grade: pre?.grade ?? post?.grade ?? "",
+        grade: pre?.grade ?? post?.grade ?? att?.grade ?? "",
+        preRaw: pre ? `${pre.total_score}/${pre.total_questions}` : "—",
+        postRaw: post ? `${post.total_score}/${post.total_questions}` : "—",
         prePct,
         postPct,
         gain: prePct !== null && postPct !== null ? postPct - prePct : null,
+        fnGain:
+          pre && post ? post.functions_score - pre.functions_score : null,
+        polyGain:
+          pre && post ? post.polynomials_score - pre.polynomials_score : null,
+        quadGain:
+          pre && post ? post.quadratics_score - pre.quadratics_score : null,
+        w5,
+        w6,
+        w7,
+        w56Rate,
+        overallRating: sat?.overall_rating ?? null,
+        susScore: sat?.sus_score ?? null,
       };
     });
-  }, [assessments]);
+  }, [assessments, attendance, satisfaction]);
 
   const impactSummary = useMemo(() => {
-    const pairedValid = pairedData.filter((d) => d.gain !== null);
+    const pairedValid = unifiedRows.filter((d) => d.gain !== null);
     const avgPre =
       pairedValid.length > 0
         ? Math.round(
-            pairedValid.reduce((s, d) => s + (d.prePct ?? 0), 0) / pairedValid.length
+            pairedValid.reduce((s, d) => s + (d.prePct ?? 0), 0) /
+              pairedValid.length
           )
         : 0;
     const avgPost =
       pairedValid.length > 0
         ? Math.round(
-            pairedValid.reduce((s, d) => s + (d.postPct ?? 0), 0) / pairedValid.length
+            pairedValid.reduce((s, d) => s + (d.postPct ?? 0), 0) /
+              pairedValid.length
           )
         : 0;
     const avgGain = avgPost - avgPre;
+
+    // Week 5 + Week 6 active attendance rate (relevant for Week 6 Measuring Impact report)
+    const w56Slots = attendance.length * 2;
+    const w56Attended = attendance.reduce(
+      (s, r) => s + (r.week5_attended ? 1 : 0) + (r.week6_attended ? 1 : 0),
+      0
+    );
+    const w56AttendancePct =
+      w56Slots > 0 ? Math.round((w56Attended / w56Slots) * 100) : 0;
 
     const totalSlots = attendance.length * 3;
     const attendedSlots = attendance.reduce(
@@ -132,12 +188,31 @@ export default function AnalyticsPage() {
     const avgSus =
       satisfaction.length > 0
         ? Math.round(
-            satisfaction.reduce((s, r) => s + r.sus_score, 0) / satisfaction.length
+            satisfaction.reduce((s, r) => s + r.sus_score, 0) /
+              satisfaction.length
           )
         : 0;
 
-    return { avgPre, avgPost, avgGain, attendancePct, avgSatisfaction, avgSus };
-  }, [pairedData, attendance, satisfaction]);
+    const microSlotCount = questions.filter(
+      (q) => q.delivery_mode === "micro_weekend"
+    ).length;
+    const asyncCardCount = questions.filter(
+      (q) => q.delivery_mode === "async_hint" || Boolean(q.async_hint_card)
+    ).length;
+
+    return {
+      pairedCount: pairedValid.length,
+      avgPre,
+      avgPost,
+      avgGain,
+      w56AttendancePct,
+      attendancePct,
+      avgSatisfaction,
+      avgSus,
+      microSlotCount,
+      asyncCardCount,
+    };
+  }, [unifiedRows, attendance, satisfaction, questions]);
 
   const handleSaveSurvey = () => {
     dbStore.updateSurveyTopics(respondentsDraft, votesDraft);
@@ -152,40 +227,49 @@ export default function AnalyticsPage() {
     loadAll();
   };
 
-  const exportWeek8ImpactCsv = () => {
+  const buildUnifiedCsvContent = () => {
     const header = [
       "Anonymous Student Code",
       "Grade",
+      "Pre-Test Score",
       "Pre-Test (%)",
-      "Post-Test (%)",
-      "Gain (Percentage Points)",
-      "Week 5 Attended",
-      "Week 6 Attended",
-      "Week 7 Attended",
+      "Week 6 Mid/Post Score",
+      "Week 6 Mid/Post (%)",
+      "Gain (pp)",
+      "W5 Attended",
+      "W6 Attended",
+      "W5-W6 Attendance (%)",
+      "Satisfaction (/5)",
+      "SUS Score (/100)",
+      "Privacy Compliance",
     ];
-    const attMap = new Map(attendance.map((a) => [a.student_code, a]));
-    const rows = pairedData.map((d) => {
-      const att = attMap.get(d.student_code);
-      return [
-        d.student_code,
-        d.grade,
-        d.prePct ?? "",
-        d.postPct ?? "",
-        d.gain ?? "",
-        att?.week5_attended ? "Yes" : "No",
-        att?.week6_attended ? "Yes" : "No",
-        att?.week7_attended ? "Yes" : "No",
-      ];
-    });
-    const csv = [header, ...rows]
+    const rows = unifiedRows.map((d) => [
+      d.student_code,
+      d.grade,
+      d.preRaw,
+      d.prePct ?? "",
+      d.postRaw,
+      d.postPct ?? "",
+      d.gain !== null ? `+${d.gain}` : "",
+      d.w5 ? "Yes" : "No",
+      d.w6 ? "Yes" : "No",
+      `${d.w56Rate}%`,
+      d.overallRating ?? "",
+      d.susScore ?? "",
+      "Zero-PII (KVKK-Aligned)",
+    ]);
+    return [header, ...rows]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
       .join("\n");
+  };
 
+  const downloadUnifiedCsv = () => {
+    const csv = buildUnifiedCsvContent();
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "kopru-agi-week8-anonymized-impact.csv";
+    a.download = "kopru-agi-week6-zero-pii-impact.csv";
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -200,19 +284,23 @@ export default function AnalyticsPage() {
             <span>
               {t(
                 lang,
-                "Week 2 İhtiyaç Analizi & Week 8 İstatistiksel Etki Değerlendirmesi (Anonim)",
-                "Week 2 Needs Analysis & Week 8 Statistical Impact Evaluation (Anonymized)"
+                "Week 6 Etki Ölçümü (Measuring Impact) • Zero-PII (KVKK İlkeleriyle Uyumlu)",
+                "Week 6 Measuring Impact • Zero-PII (Designed in Line with KVKK Principles)"
               )}
             </span>
           </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-            {t(lang, "Anket Önceliklendirme & Pilot Etki Panosu", "Survey Prioritization & Pilot Impact Dashboard")}
+            {t(
+              lang,
+              "Anket Önceliklendirme, İlk Etki Verileri & B Planı Panosu",
+              "Survey Prioritization, Week 6 Impact & Fallback Plan Dashboard"
+            )}
           </h1>
           <p className="text-xs text-slate-600">
             {t(
               lang,
-              "Tüm öğrenci kayıtları STD-XX anonim kodlarıyla analiz edilir; proje formundaki 3 temel ölçüt (+15 puan artış, %75 katılım, 4/5 memnuniyet) canlı takip edilir.",
-              "All cohort records are analyzed strictly via anonymous STD-XX codes against our 3 impact targets (+15pp gain, ≥75% attendance, ≥4/5 satisfaction)."
+              "Aktif çekirdek anonim kohort (STD-01–STD-07+) için Pre-Test → Ara/Post-Test puan artışı, 5–6. hafta katılımı, SUS/memnuniyet skorları ve tek tıkla Zero-PII CSV dışa aktarımı.",
+              "Tracks Pre-Test → Mid/Post-Test gains, Weeks 5–6 attendance, SUS/satisfaction metrics, and one-click Zero-PII CSV export for the active anonymized cohort (STD-01–STD-07+)."
             )}
           </p>
         </div>
@@ -220,8 +308,16 @@ export default function AnalyticsPage() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            onClick={() => setCsvPreviewOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            {t(lang, "Zero-PII CSV Önizle & İndir", "Preview & Export Zero-PII CSV")}
+          </button>
+          <button
+            type="button"
             onClick={() => setEditMode((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Edit3 className="h-3.5 w-3.5" />
             {editMode
@@ -230,16 +326,8 @@ export default function AnalyticsPage() {
           </button>
           <button
             type="button"
-            onClick={exportWeek8ImpactCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t(lang, "Week 8 Etki CSV", "Export Impact CSV")}
-          </button>
-          <button
-            type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
           >
             <Printer className="h-3.5 w-3.5" />
             PDF
@@ -248,20 +336,34 @@ export default function AnalyticsPage() {
       </div>
 
       {/* =================================================================
-          PART 1: WEEK 8 MEASURABLE IMPACT INDICATORS (3 TARGETS)
+          PART 1: WEEK 6 CORE IMPACT INDICATORS (3 TARGETS)
          ================================================================= */}
       <section className="space-y-4">
-        <div className="flex items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-teal-700" />
-          <h2 className="text-base font-bold text-slate-900">
-            {t(lang, "Week 8 Etki Göstergeleri (3 Hedef Ölçüm)", "Week 8 Expected Impact Indicators (3 Targets)")}
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-teal-700" />
+            <h2 className="text-base font-bold text-slate-900">
+              {t(
+                lang,
+                "3 Temel Etki Göstergesi — Week 6 İlk Bulgular",
+                "3 Core Impact Indicators — Week 6 Initial Evidence"
+              )}
+            </h2>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 border border-emerald-200">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+            {t(
+              lang,
+              `${impactSummary.pairedCount}/${unifiedRows.length} Anonim Öğrencide %100 Eşleştirilmiş Veri`,
+              `${impactSummary.pairedCount}/${unifiedRows.length} Anonymized Students with Complete Paired Data`
+            )}
+          </span>
         </div>
 
         <div className="grid gap-4 md:grid-cols-3">
-          <div className="wf-card rounded-xl border border-teal-200 bg-white p-5 shadow-sm space-y-1.5">
+          <div className="wf-card rounded-2xl border border-teal-200 bg-white p-5 shadow-sm space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>{t(lang, "1. Akademik Gelişim (Pre → Post)", "1. Academic Gain (Pre → Post)")}</span>
+              <span>{t(lang, "1. Akademik Gelişim (Pre → Ara/Post)", "1. Academic Gain (Pre → Mid/Post)")}</span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   impactSummary.avgGain >= 15
@@ -276,17 +378,17 @@ export default function AnalyticsPage() {
               {impactSummary.avgGain >= 0 ? `+${impactSummary.avgGain}` : impactSummary.avgGain} puan
             </div>
             <p className="text-xs text-slate-600">
-              Pre-Test Ort: <strong>%{impactSummary.avgPre}</strong> → Post-Test Ort:{" "}
-              <strong>%{impactSummary.avgPost}</strong>
+              Pre-Test Ort: <strong>%{impactSummary.avgPre}</strong> → Week 6 Ort:{" "}
+              <strong>%{impactSummary.avgPost}</strong> (n = {impactSummary.pairedCount})
             </p>
           </div>
 
-          <div className="wf-card rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-1.5">
+          <div className="wf-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>{t(lang, "2. Öğrenci Katılım & Devamlılık", "2. Participation & Retention")}</span>
+              <span>{t(lang, "2. Katılım Oranı (Week 5–6)", "2. Participation Rate (Weeks 5–6)")}</span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                  impactSummary.attendancePct >= 75
+                  impactSummary.w56AttendancePct >= 75
                     ? "bg-emerald-100 text-emerald-800"
                     : "bg-amber-100 text-amber-800"
                 }`}
@@ -295,20 +397,20 @@ export default function AnalyticsPage() {
               </span>
             </div>
             <div className="text-3xl font-bold text-slate-900">
-              %{impactSummary.attendancePct}
+              %{impactSummary.w56AttendancePct}
             </div>
             <p className="text-xs text-slate-600">
               {t(
                 lang,
-                `Week 5–7 canlı oturumları (${attendance.length} anonim öğrenci)`,
-                `Weeks 5–7 live sessions (${attendance.length} anonymized students)`
+                `Week 5–6 aktif oturumları (${attendance.length} anonim öğrenci • Genel W5–7: %${impactSummary.attendancePct})`,
+                `Weeks 5–6 live sessions (${attendance.length} anon students • W5–7 overall: ${impactSummary.attendancePct}%)`
               )}
             </p>
           </div>
 
-          <div className="wf-card rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-1.5">
+          <div className="wf-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>{t(lang, "3. Memnuniyet & SUS Kullanılabilirlik", "3. Satisfaction & SUS Usability")}</span>
+              <span>{t(lang, "3. Memnuniyet & SUS (v1.5)", "3. Satisfaction & SUS (v1.5)")}</span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   impactSummary.avgSatisfaction >= 4
@@ -331,18 +433,28 @@ export default function AnalyticsPage() {
 
         {/* Paired Pre vs Post Chart & Interactive Weekly Attendance Table */}
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="wf-card lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-            <h3 className="text-sm font-bold text-slate-900">
-              {t(
-                lang,
-                "Eşleştirilmiş Pre-Test vs. Post-Test Gelişimi (Anonim STD Kodları)",
-                "Paired Pre-Test vs. Post-Test Score Gains (Anonymized STD Codes)"
-              )}
-            </h3>
+          <div className="wf-card lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                {t(
+                  lang,
+                  "Eşleştirilmiş Pre-Test → Week 6 Ara/Post-Test Gelişimi (STD-01–STD-07)",
+                  "Paired Pre-Test → Week 6 Mid/Post-Test Gains (STD-01–STD-07)"
+                )}
+              </h3>
+              <div className="flex items-center gap-3 text-[10px] font-semibold">
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <span className="h-2 w-2 rounded-full bg-slate-400" /> Pre-Test
+                </span>
+                <span className="inline-flex items-center gap-1 text-teal-800">
+                  <span className="h-2 w-2 rounded-full bg-teal-700" /> Week 6 Ara/Post
+                </span>
+              </div>
+            </div>
             <div className="space-y-3">
-              {pairedData.map((row) => (
+              {unifiedRows.map((row) => (
                 <div key={row.student_code} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                     <span className="font-mono font-bold text-slate-900">
                       {row.student_code}{" "}
                       <span className="font-sans font-normal text-slate-500">
@@ -350,10 +462,10 @@ export default function AnalyticsPage() {
                       </span>
                     </span>
                     <span className="font-mono text-xs">
-                      Pre: <strong>{row.prePct ?? "—"}%</strong> → Post:{" "}
-                      <strong className="text-teal-800">{row.postPct ?? "—"}%</strong>{" "}
+                      Pre: <strong>{row.preRaw}</strong> ({row.prePct ?? "—"}%) → W6:{" "}
+                      <strong className="text-teal-800">{row.postRaw}</strong> ({row.postPct ?? "—"}%){" "}
                       {row.gain !== null && (
-                        <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-800">
+                        <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 font-bold text-emerald-800 border border-emerald-200">
                           {row.gain >= 0 ? `+${row.gain}` : row.gain} pp
                         </span>
                       )}
@@ -378,10 +490,10 @@ export default function AnalyticsPage() {
             </div>
           </div>
 
-          <div className="wf-card lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <div className="wf-card lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                {t(lang, "Haftalık Canlı Katılım Takibi (Week 5–7)", "Weekly Live Attendance Tracker (Weeks 5–7)")}
+                {t(lang, "Haftalık Canlı Katılım Çizelgesi (Week 5–7)", "Weekly Attendance Roster (Weeks 5–7)")}
               </h3>
               <span className="text-[11px] font-semibold text-teal-800">
                 {t(lang, "Tıkla & Güncelle", "Click to toggle")}
@@ -395,16 +507,29 @@ export default function AnalyticsPage() {
                     <th className="px-2 py-2 text-center">W5</th>
                     <th className="px-2 py-2 text-center">W6</th>
                     <th className="px-2 py-2 text-center">W7</th>
+                    <th className="px-2 py-2 text-right">W5–6</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {attendance.map((row) => (
-                    <tr key={row.student_code}>
-                      <td className="px-2 py-2 font-mono font-bold text-slate-900">
-                        {row.student_code}
-                      </td>
-                      {(["week5_attended", "week6_attended", "week7_attended"] as const).map(
-                        (weekKey) => (
+                  {attendance.map((row) => {
+                    const rate = Math.round(
+                      (((row.week5_attended ? 1 : 0) +
+                        (row.week6_attended ? 1 : 0)) /
+                        2) *
+                        100
+                    );
+                    return (
+                      <tr key={row.student_code}>
+                        <td className="px-2 py-2 font-mono font-bold text-slate-900">
+                          {row.student_code}
+                        </td>
+                        {(
+                          [
+                            "week5_attended",
+                            "week6_attended",
+                            "week7_attended",
+                          ] as const
+                        ).map((weekKey) => (
                           <td key={weekKey} className="px-2 py-2 text-center">
                             <button
                               type="button"
@@ -421,10 +546,13 @@ export default function AnalyticsPage() {
                               {row[weekKey] ? "✓" : "–"}
                             </button>
                           </td>
-                        )
-                      )}
-                    </tr>
-                  ))}
+                        ))}
+                        <td className="px-2 py-2 text-right font-mono text-[11px] font-bold text-slate-700">
+                          %{rate}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -433,7 +561,138 @@ export default function AnalyticsPage() {
       </section>
 
       {/* =================================================================
-          PART 2: WEEK 2 MATH NEEDS SURVEY PRIORITIZATION
+          PART 2: FALLBACK PLAN (B PLANI — MOCK EXAM CONTINGENCY)
+         ================================================================= */}
+      <section className="wf-card rounded-2xl border border-amber-300 bg-gradient-to-br from-amber-50/60 via-white to-teal-50/40 p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="inline-block rounded-full bg-amber-600 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+              Week 6 Revision • Fallback Plan (B Planı)
+            </span>
+            <h2 className="mt-1 text-base font-bold text-slate-900">
+              {t(
+                lang,
+                "YKS Deneme Sınavı Riskine Karşı 3 Ayaklı B Planı",
+                "3-Pillar Fallback Plan for Mock-Exam Scheduling Risks"
+              )}
+            </h2>
+            <p className="text-xs text-slate-600">
+              {t(
+                lang,
+                "Deneme sınavı yoğunluğu nedeniyle 12–15 öğrenci hedefine ulaşılamaması riskine karşı canlı sistemde devreye alınan somut mekanizmalar:",
+                "Concrete mechanisms active inside the platform to protect learning impact and data rigor if mock exams constrain the 12–15 student target:"
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-indigo-200 bg-white p-4 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                <Clock className="h-4 w-4 text-indigo-700" />
+                {t(lang, "1. Esnek Hafta Sonu Mikro-Slotlar", "1. Weekend Micro-Slots (20–30m)")}
+              </span>
+              <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-800 border border-indigo-200">
+                {impactSummary.microSlotCount} {t(lang, "talep", "active")}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-600">
+              {t(
+                lang,
+                "Hafta içi deneme sınavı çakışan öğrenciler için hafta sonu akşam saatlerine 20–30 dakikalık hedefli küçük oturum slotları açılır.",
+                "Students facing weekday mock-exam conflicts book focused 20–30 minute weekend evening micro-sessions."
+              )}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-amber-200 bg-white p-4 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                <Lightbulb className="h-4 w-4 text-amber-600" />
+                {t(lang, "2. Asenkron Hint-First Kuyruğu", "2. Same-Day Async Hint Queue")}
+              </span>
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-900 border border-amber-200">
+                {impactSummary.asyncCardCount} {t(lang, "kart", "cards")}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-600">
+              {t(
+                lang,
+                "Canlı derse giremeyen öğrenciler soru yükler; mentorlar aynı gün içinde adım adım Hint-First çözüm kartı/PDF'i yayınlar.",
+                "Students who miss live slots upload questions and receive same-day step-by-step Hint-First solution cards."
+              )}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-teal-200 bg-white p-4 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-teal-950">
+                <Layers className="h-4 w-4 text-teal-700" />
+                {t(lang, "3. Çekirdek Kohortta %100 Derinlik", "3. 100% Depth in Core Cohort")}
+              </span>
+              <span className="rounded-full bg-teal-50 px-2 py-0.5 font-mono text-[10px] font-bold text-teal-800 border border-teal-200">
+                {impactSummary.pairedCount} STD
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-600">
+              {t(
+                lang,
+                "Katılımcı sayısı 12'nin altında kalırsa (7–10 öğrenci), mevcut çekirdek anonim grupta eksiksiz eşleştirilmiş Pre→Post, katılım ve SUS verisiyle istatistiksel tutarlılık korunur.",
+                "If recruitment stays at 7–10 students, 100% paired Pre→Post, attendance, and SUS completeness guarantees statistical rigor."
+              )}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* =================================================================
+          PART 3: QUALITATIVE v1.5 STUDENT & TUTOR FEEDBACK HIGHLIGHTS
+         ================================================================= */}
+      <section className="wf-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <MessageSquareQuote className="h-4 w-4 text-teal-700" />
+            {t(
+              lang,
+              "v1.5 Nitel Geri Bildirimler (Odak Modu, Quick-Start, Mobil & B Planı)",
+              "Qualitative v1.5 Feedback (Focus Mode, Quick-Start, Mobile & Fallback Plan)"
+            )}
+          </h2>
+          <span className="text-xs font-semibold text-teal-800">
+            SUS Ort: {impactSummary.avgSus}/100 • ★ {impactSummary.avgSatisfaction}/5
+          </span>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {satisfaction.slice(0, 6).map((item) => (
+            <div
+              key={item.id}
+              className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono font-bold text-slate-900">
+                  {item.participant_code}{" "}
+                  <span className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-semibold text-slate-600 border border-slate-200">
+                    {item.respondent_role === "student"
+                      ? t(lang, "Öğrenci", "Student")
+                      : t(lang, "Mentor", "Tutor")}
+                  </span>
+                </span>
+                <span className="font-mono text-[11px] font-bold text-teal-800">
+                  ★ {item.overall_rating}/5 • SUS {item.sus_score}
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-700">
+                &ldquo;{item.feedback_note}&rdquo;
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* =================================================================
+          PART 4: WEEK 2 MATH NEEDS SURVEY PRIORITIZATION
          ================================================================= */}
       {savedBanner && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900">
@@ -591,6 +850,104 @@ export default function AnalyticsPage() {
           </div>
         </div>
       </section>
+
+      {/* =================================================================
+          ZERO-PII WEEK 6 UNIFIED CSV PREVIEW & EXPORT MODAL
+         ================================================================= */}
+      {csvPreviewOpen && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-4xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono text-[10px] font-bold text-emerald-900 border border-emerald-300">
+                    ZERO-PII • DESIGNED IN LINE WITH KVKK PRINCIPLES
+                  </span>
+                </div>
+                <h2 className="mt-1 text-base font-bold text-slate-900">
+                  {t(
+                    lang,
+                    "Week 6 Birleşik Anonim Etki Tablosu (Skorlar + Katılım + SUS CSV)",
+                    "Week 6 Unified Zero-PII Impact Export (Scores + Attendance + SUS CSV)"
+                  )}
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={downloadUnifiedCsv}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  kopru-agi-week6-zero-pii-impact.csv
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCsvPreviewOpen(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 font-mono text-[10px] font-bold text-slate-600">
+                    <th className="px-2.5 py-2">STD_CODE</th>
+                    <th className="px-2.5 py-2">GRADE</th>
+                    <th className="px-2.5 py-2 text-center">PRE</th>
+                    <th className="px-2.5 py-2 text-center">W6_POST</th>
+                    <th className="px-2.5 py-2 text-center">GAIN</th>
+                    <th className="px-2.5 py-2 text-center">W5</th>
+                    <th className="px-2.5 py-2 text-center">W6</th>
+                    <th className="px-2.5 py-2 text-center">SAT (/5)</th>
+                    <th className="px-2.5 py-2 text-center">SUS</th>
+                    <th className="px-2.5 py-2">PRIVACY</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                  {unifiedRows.map((row) => (
+                    <tr key={row.student_code} className="hover:bg-slate-50">
+                      <td className="px-2.5 py-2 font-bold text-slate-900">
+                        {row.student_code}
+                      </td>
+                      <td className="px-2.5 py-2 font-sans text-slate-600">
+                        {row.grade}
+                      </td>
+                      <td className="px-2.5 py-2 text-center">
+                        {row.preRaw} ({row.prePct ?? "—"}%)
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-bold text-teal-800">
+                        {row.postRaw} ({row.postPct ?? "—"}%)
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-bold text-emerald-700">
+                        {row.gain !== null ? `+${row.gain} pp` : "—"}
+                      </td>
+                      <td className="px-2.5 py-2 text-center">
+                        {row.w5 ? "✓" : "–"}
+                      </td>
+                      <td className="px-2.5 py-2 text-center">
+                        {row.w6 ? "✓" : "–"}
+                      </td>
+                      <td className="px-2.5 py-2 text-center">
+                        {row.overallRating ?? "—"}
+                      </td>
+                      <td className="px-2.5 py-2 text-center">
+                        {row.susScore ?? "—"}
+                      </td>
+                      <td className="px-2.5 py-2 text-[10px] text-emerald-800">
+                        Zero-PII
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

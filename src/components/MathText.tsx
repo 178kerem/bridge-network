@@ -2,6 +2,7 @@
 
 import React, { useMemo } from "react";
 import katex from "katex";
+import { autoWrapTurkishLatex } from "@/lib/latexHelper";
 
 interface MathTextProps {
   text: string;
@@ -10,7 +11,7 @@ interface MathTextProps {
 
 /**
  * Renders prose mixed with inline ($...$) and display ($$...$$) LaTeX expressions
- * with clean typographic spacing around formulas and structured multi-line steps.
+ * with clean typographic spacing and automatic Turkish `\text{}` protection.
  */
 export function MathText({ text, className = "" }: MathTextProps) {
   const html = useMemo(() => {
@@ -34,11 +35,12 @@ export function MathText({ text, className = "" }: MathTextProps) {
 
         const raw = match[0];
         const isDisplay = raw.startsWith("$$");
-        // Normalize common tight operator/comma spacing inside LaTeX formulas
         const rawExpr = isDisplay
           ? raw.slice(2, -2).trim()
           : raw.slice(1, -1).trim();
-        const normalizedExpr = rawExpr
+
+        const { formatted } = autoWrapTurkishLatex(rawExpr);
+        const normalizedExpr = formatted
           .replace(/\\implies/g, "\\;\\Longrightarrow\\;")
           .replace(/\\Rightarrow/g, "\\;\\Rightarrow\\;")
           .replace(/\\iff/g, "\\;\\Longleftrightarrow\\;");

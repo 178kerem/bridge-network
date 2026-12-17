@@ -11,6 +11,8 @@ create table if not exists public.questions (
   topic text not null,
   difficulty text not null,
   stuck_category text not null default 'concept_gap',
+  delivery_mode text not null default 'live_45',
+  async_hint_card jsonb,
   title text not null,
   stuck_point text not null,
   image_data text not null,

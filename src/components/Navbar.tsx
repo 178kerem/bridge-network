@@ -95,7 +95,7 @@ export function Navbar() {
                 {labels.brand}
               </span>
               <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-teal-800 border border-teal-200">
-                v1.5
+                v1.6
               </span>
             </div>
             <p className="text-[11px] text-slate-500 hidden sm:block">

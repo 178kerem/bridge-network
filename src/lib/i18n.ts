@@ -1,4 +1,5 @@
 import type {
+  DeliveryMode,
   DifficultyLevel,
   Language,
   QuestionStatus,
@@ -31,6 +32,12 @@ export const STUCK_CATEGORY_LABELS: Record<StuckCategory, Record<Language, strin
   formula_choice: { tr: "Formül / Yöntem Seçimi", en: "Formula / Strategy Choice" },
   algebra_sign: { tr: "İşlem / İşaret Hatası", en: "Algebra / Sign Error" },
   graph_reading: { tr: "Grafik / Görsel Yorumlama", en: "Graph / Visual Reading" },
+};
+
+export const DELIVERY_MODE_LABELS: Record<DeliveryMode, Record<Language, string>> = {
+  live_45: { tr: "Canlı Grup (45 dk)", en: "Live Group (45m)" },
+  micro_weekend: { tr: "Hafta Sonu Mikro-Slot (20–30 dk)", en: "Weekend Micro-Slot (20–30m)" },
+  async_hint: { tr: "Asenkron Hint-First Kartı (Aynı Gün)", en: "Same-Day Async Hint Card" },
 };
 
 export const NAV_LABELS: Record<

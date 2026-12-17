@@ -561,7 +561,7 @@ export default function AssessmentPage() {
                       testType === "posttest" ? "bg-teal-700 text-white" : "text-slate-600"
                     }`}
                   >
-                    Week 8 Post-Test
+                    Week 6 Ara / Post-Test
                   </button>
                 </div>
                 {verifiedConsent && (

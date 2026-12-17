@@ -12,6 +12,16 @@ export type StuckCategory =
   | "algebra_sign"
   | "graph_reading";
 
+export type DeliveryMode = "live_45" | "micro_weekend" | "async_hint";
+
+export interface AsyncHintCard {
+  hint1: string;
+  hint2: string;
+  solution: string;
+  tutor_name: string;
+  created_at: string;
+}
+
 export interface QuestionItem {
   id: number;
   student_code: string; // Anonymized participant code (e.g. STD-01). No real names stored.
@@ -19,6 +29,8 @@ export interface QuestionItem {
   topic: TopicKey;
   difficulty: DifficultyLevel;
   stuck_category: StuckCategory;
+  delivery_mode?: DeliveryMode;
+  async_hint_card?: AsyncHintCard | null;
   title: string;
   stuck_point: string;
   image_data: string;
