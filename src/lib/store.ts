@@ -625,7 +625,7 @@ export const dbStore = {
       title_en: `New Consented Student: ${anonCode}`,
       body_tr: `${anonCode} (${input.grade}) e-posta veli doğrulamasıyla (${consentCode}) platforma katıldı.`,
       body_en: `${anonCode} (${input.grade}) joined with email guardian verification (${consentCode}).`,
-      href: "/assessment",
+      href: "/analytics",
     }).nextState;
 
     writeState(nextState);
@@ -1523,17 +1523,28 @@ export const dbStore = {
     return updated;
   },
 
-  submitTopicSurveyVote(selectedTopicKeys: string[]): SurveyTopic[] {
+  submitTopicSurveyVote(
+    selectedTopicKeys: string[],
+    previousTopicKeys?: string[]
+  ): SurveyTopic[] {
     const state = readState();
     const chosen = new Set(selectedTopicKeys);
-    const nextTotal = (state.survey_topics[0]?.total_respondents ?? 0) + 1;
+    const prev = new Set(previousTopicKeys ?? []);
+    const isUpdate = Array.isArray(previousTopicKeys) && previousTopicKeys.length > 0;
+    const currentTotal = state.survey_topics[0]?.total_respondents ?? 0;
+    const nextTotal = isUpdate ? Math.max(1, currentTotal) : currentTotal + 1;
+
     const updated = state.survey_topics
-      .map((item) => ({
-        ...item,
-        total_respondents: nextTotal,
-        difficulty_votes:
-          item.difficulty_votes + (chosen.has(item.topic_key) ? 1 : 0),
-      }))
+      .map((item) => {
+        const delta =
+          (chosen.has(item.topic_key) ? 1 : 0) -
+          (isUpdate && prev.has(item.topic_key) ? 1 : 0);
+        return {
+          ...item,
+          total_respondents: nextTotal,
+          difficulty_votes: Math.max(0, item.difficulty_votes + delta),
+        };
+      })
       .sort((a, b) => b.difficulty_votes - a.difficulty_votes)
       .map((item, idx) => ({
         ...item,
@@ -1641,12 +1652,24 @@ export const dbStore = {
     answers: Record<number, string>;
   }): AssessmentSubmission {
     const state = readState();
+    const safeStudent = sanitizeStudentCode(input.student_code);
+
+    // Prevent duplicate pretest or posttest submissions for the same student
+    const existing = state.assessments.find(
+      (a) =>
+        a.student_code.toUpperCase() === safeStudent.toUpperCase() &&
+        a.test_type === input.test_type
+    );
+    if (existing) {
+      return existing;
+    }
+
     const nextId =
       state.assessments.reduce((m, a) => Math.max(m, a.id), 0) + 1;
     const created: AssessmentSubmission = {
       id: nextId,
       consent_id: input.consent_id,
-      student_code: sanitizeStudentCode(input.student_code),
+      student_code: safeStudent,
       grade: input.grade,
       test_type: input.test_type,
       total_score: input.total_score,
@@ -1708,25 +1731,39 @@ export const dbStore = {
     feedback_note: string;
   }): SatisfactionResponse {
     const state = readState();
-    const nextId =
-      state.satisfaction.reduce((m, s) => Math.max(m, s.id), 0) + 1;
     const safeCode =
       input.respondent_role === "student"
         ? sanitizeStudentCode(input.participant_code)
-        : input.participant_code.trim().toUpperCase() || `TUT-0${nextId}`;
-    const created: SatisfactionResponse = {
-      id: nextId,
+        : input.participant_code.trim().toUpperCase() ||
+          `TUT-0${state.satisfaction.length + 1}`;
+
+    // Upsert by participant_code + respondent_role so updating satisfaction never creates duplicates
+    const existing = state.satisfaction.find(
+      (s) =>
+        s.participant_code.toUpperCase() === safeCode.toUpperCase() &&
+        s.respondent_role === input.respondent_role
+    );
+
+    const record: SatisfactionResponse = {
+      id: existing
+        ? existing.id
+        : state.satisfaction.reduce((m, s) => Math.max(m, s.id), 0) + 1,
       ...input,
       participant_code: safeCode,
       submitted_at: new Date().toISOString(),
     };
-    writeState({ ...state, satisfaction: [created, ...state.satisfaction] });
+
+    const nextSatisfaction = existing
+      ? state.satisfaction.map((s) => (s.id === existing.id ? record : s))
+      : [record, ...state.satisfaction];
+
+    writeState({ ...state, satisfaction: nextSatisfaction });
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      void supabase.from("satisfaction").upsert(created).then(() => {});
+      void supabase.from("satisfaction").upsert(record).then(() => {});
     }
 
-    return created;
+    return record;
   },
 };

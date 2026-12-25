@@ -151,7 +151,8 @@ const COMPARISON_ROWS = [
 ];
 
 export default function HomePage() {
-  const { lang, setWireframeMode } = useAppContext();
+  const { lang, setWireframeMode, currentUser } = useAppContext();
+  const isTutor = currentUser?.role === "tutor";
   const [kpi, setKpi] = useState({
     gainPoints: "—",
     attendanceRate: 0,
@@ -280,13 +281,21 @@ export default function HomePage() {
     },
     {
       num: "06",
-      title: t(lang, "Anonim Veli İzni, Pre/Post-Test & SUS", "Anonymous Consent, Pre/Post-Test & SUS"),
-      desc: t(
-        lang,
-        "Öğrenci ve veli adı açık tutulmadan tek yönlü doğrulama koduyla veli izni, 15 soruluk Pre/Post-Test ve SUS anketi.",
-        "Zero-PII parental consent code verification, auto-graded 15-Q Pre/Post-Tests, SUS survey, and CSV export."
-      ),
-      href: "/assessment",
+      title: isTutor
+        ? t(lang, "Kohort Test, Veli İzni & SUS Raporu", "Cohort Test, Consent & SUS Report")
+        : t(lang, "Anonim Veli İzni, Pre/Post-Test & SUS", "Anonymous Consent, Pre/Post-Test & SUS"),
+      desc: isTutor
+        ? t(
+            lang,
+            "Öğrencilerin tamamladığı Pre/Post-Test, veli onayı ve memnuniyet/SUS verilerini Zero-PII analitik panelinde inceleyin.",
+            "Review student Pre/Post-Tests, consent records, and SUS ratings in the Zero-PII analytics panel."
+          )
+        : t(
+            lang,
+            "Öğrenci ve veli adı açık tutulmadan tek yönlü doğrulama koduyla veli izni, 15 soruluk Pre/Post-Test ve SUS anketi.",
+            "Zero-PII parental consent code verification, auto-graded 15-Q Pre/Post-Tests, and SUS survey."
+          ),
+      href: isTutor ? "/analytics" : "/assessment",
       wireframeHint: false,
       icon: ClipboardCheck,
     },

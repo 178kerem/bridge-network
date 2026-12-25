@@ -51,41 +51,70 @@ export function Navbar() {
   };
 
   const allLinks = [
-    { href: "/", label: labels.overview, icon: Compass, tutorOnly: false },
+    {
+      href: "/",
+      label: labels.overview,
+      icon: Compass,
+      tutorOnly: false,
+      studentOnly: false,
+    },
     {
       href: "/dashboard",
       label: labels.studentDashboard,
       icon: LayoutDashboard,
       tutorOnly: false,
+      studentOnly: false,
     },
-    { href: "/room", label: labels.liveRoom, icon: PenTool, tutorOnly: false },
-    { href: "/tutor", label: labels.tutorHub, icon: Wallet, tutorOnly: true },
+    {
+      href: "/room",
+      label: labels.liveRoom,
+      icon: PenTool,
+      tutorOnly: false,
+      studentOnly: false,
+    },
+    {
+      href: "/tutor",
+      label: labels.tutorHub,
+      icon: Wallet,
+      tutorOnly: true,
+      studentOnly: false,
+    },
     {
       href: "/materials",
       label: labels.materials,
       icon: BookOpen,
       tutorOnly: false,
+      studentOnly: false,
     },
-    { href: "/guide", label: labels.guide, icon: FileText, tutorOnly: false },
+    {
+      href: "/guide",
+      label: labels.guide,
+      icon: FileText,
+      tutorOnly: false,
+      studentOnly: false,
+    },
     {
       href: "/analytics",
       label: labels.analytics,
       icon: BarChart3,
       tutorOnly: true,
+      studentOnly: false,
     },
     {
       href: "/assessment",
       label: labels.assessment,
       icon: ClipboardCheck,
       tutorOnly: false,
+      studentOnly: true,
     },
   ];
 
-  // Hide mentor-only routes when signed in as a student
-  const links =
-    currentUser?.role === "student"
-      ? allLinks.filter((l) => !l.tutorOnly)
-      : allLinks;
+  // Role-based navigation: hide mentor-only links from students and student-only tests/surveys from mentors
+  const links = allLinks.filter((l) => {
+    if (currentUser?.role === "student" && l.tutorOnly) return false;
+    if (currentUser?.role === "tutor" && l.studentOnly) return false;
+    return true;
+  });
 
   return (
     <header className="no-print sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">

@@ -193,13 +193,18 @@ function StudentDashboardContent() {
             <BookOpen className="h-3.5 w-3.5 text-teal-700" />
             {t(lang, "Hint-First Föyler", "Hint-First Sheets")}
           </Link>
-          <Link
-            href="/assessment"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-          >
-            <ClipboardCheck className="h-3.5 w-3.5" />
-            {t(lang, "Testlerim & SUS", "My Tests & SUS")}
-          </Link>
+          {isStudent && (
+            <Link
+              href="/assessment"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              {personalStats?.preScore !== null &&
+              personalStats?.postScore !== null
+                ? t(lang, "Gelişim Karnem & Memnuniyet", "Progress & Satisfaction")
+                : t(lang, "Testlerim & SUS", "My Tests & SUS")}
+            </Link>
+          )}
         </div>
       </div>
 
