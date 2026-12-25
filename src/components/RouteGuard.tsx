@@ -4,12 +4,11 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  GraduationCap,
   Lock,
   LogIn,
   ShieldAlert,
   ShieldCheck,
-  UserCheck,
+  UserPlus,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
 import type { UserRole } from "@/types";
@@ -27,7 +26,7 @@ export function RouteGuard({
   pageTitleTr = "Bu Sayfa",
   pageTitleEn = "This Page",
 }: RouteGuardProps) {
-  const { currentUser, authReady, lang, quickDemoLogin } = useAppContext();
+  const { currentUser, authReady, lang } = useAppContext();
   const router = useRouter();
   const tr = lang === "tr";
 
@@ -42,10 +41,9 @@ export function RouteGuard({
   // Case 1: Not logged in
   if (!currentUser) {
     const allowsStudent = allowedRoles.includes("student");
-    const allowsTutor = allowedRoles.includes("tutor");
 
     return (
-      <div className="mx-auto max-w-2xl px-4 py-12">
+      <div className="mx-auto max-w-xl px-4 py-12">
         <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-teal-700">
             <Lock className="h-7 w-7" />
@@ -58,8 +56,8 @@ export function RouteGuard({
           </h1>
           <p className="mt-2 text-center text-sm leading-relaxed text-slate-600">
             {tr
-              ? "Köprü Ağı v2.0 sürümünde her öğrenci (STD-XX) ve her üniversiteli mentor kendi kişisel veritabanı ve rol yetkisiyle çalışır. Öğrenci kayıtları Veli Onay Kilidi ile korunur."
-              : "In Bridge Network v2.0, every student (STD-XX) and university mentor operates with a personal scoped database and role-based permissions."}
+              ? "Her öğrenci (STD-XX) ve her üniversiteli mentor yalnızca kendi hesabıyla ve rol yetkisiyle erişim sağlar. Yeni öğrenci kayıtları gerçek e-posta veli onayı gerektirir."
+              : "Every student (STD-XX) and university mentor accesses their personal database with role-based permissions."}
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -68,56 +66,17 @@ export function RouteGuard({
               className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-800"
             >
               <LogIn className="h-4 w-4" />
-              {tr ? "Giriş Yap / Veli Onaylı Kayıt" : "Sign In / Consented Sign Up"}
+              {tr ? "Giriş Yap" : "Sign In"}
             </Link>
-          </div>
-
-          <div className="mt-7 border-t border-slate-100 pt-5">
-            <p className="mb-3 text-center text-xs font-bold uppercase tracking-wider text-slate-500">
-              {tr ? "Tek Tıkla Hızlı Demo Girişi" : "1-Click Quick Demo Sign In"}
-            </p>
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {allowsStudent && (
-                <button
-                  type="button"
-                  onClick={() => quickDemoLogin("student-STD-01")}
-                  className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-left transition hover:bg-emerald-100/70"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
-                    <GraduationCap className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-extrabold text-emerald-950">
-                      STD-01 ({tr ? "Öğrenci • Veli Onaylı" : "Student • Consented"})
-                    </p>
-                    <p className="text-[11px] text-emerald-800">
-                      12. Sınıf / YKS • CNS-2026-001
-                    </p>
-                  </div>
-                </button>
-              )}
-              {allowsTutor && (
-                <button
-                  type="button"
-                  onClick={() => quickDemoLogin("tutor-kerem")}
-                  className="flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-left transition hover:bg-indigo-100/70"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                    <UserCheck className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-extrabold text-indigo-950">
-                      Kerem Anıl Kol ({tr ? "Mentor" : "Tutor"})
-                    </p>
-                    <p className="text-[11px] text-indigo-800">
-                      {tr
-                        ? "Canlı Ders & Mentor Yetkisi"
-                        : "Live Hosting & Mentor Access"}
-                    </p>
-                  </div>
-                </button>
-              )}
-            </div>
+            {allowsStudent && (
+              <Link
+                href="/login?tab=student"
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-5 py-3 text-sm font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                <UserPlus className="h-4 w-4" />
+                {tr ? "Veli Onaylı Öğrenci Kaydı" : "Guardian-Verified Sign Up"}
+              </Link>
+            )}
           </div>
         </div>
       </div>

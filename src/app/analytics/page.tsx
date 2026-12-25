@@ -43,7 +43,7 @@ function AnalyticsContent() {
 
   const [editMode, setEditMode] = useState(false);
   const [csvPreviewOpen, setCsvPreviewOpen] = useState(false);
-  const [respondentsDraft, setRespondentsDraft] = useState(42);
+  const [respondentsDraft, setRespondentsDraft] = useState(0);
   const [votesDraft, setVotesDraft] = useState<Record<string, number>>({});
   const [savedBanner, setSavedBanner] = useState("");
 
@@ -69,7 +69,7 @@ function AnalyticsContent() {
     return subscribeDatabase(loadAll);
   }, []);
 
-  const totalRespondents = topics[0]?.total_respondents ?? 42;
+  const totalRespondents = topics[0]?.total_respondents ?? 0;
   const topThree = topics.slice(0, 3);
 
   // Unified Anonymized Cohort Matrix (Scores + Attendance + SUS/Satisfaction)
@@ -528,7 +528,16 @@ function AnalyticsContent() {
               </div>
             </div>
             <div className="space-y-3">
-              {unifiedRows.map((row) => (
+              {unifiedRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                  {t(
+                    lang,
+                    "Veritabanında henüz Pre/Post-Test kaydı yok. Öğrenciler /assessment üzerinden test çözdükçe burada canlı görünecektir.",
+                    "No Pre/Post-Test records in the database yet. Submissions from /assessment appear here live."
+                  )}
+                </div>
+              ) : (
+                unifiedRows.map((row) => (
                 <div key={row.student_code} className="space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                     <span className="font-mono font-bold text-slate-900">
@@ -562,7 +571,8 @@ function AnalyticsContent() {
                     </div>
                   </div>
                 </div>
-              ))}
+              ))
+              )}
             </div>
             {/* Methodological Limitation & Non-Causal Interpretation Box */}
             <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-[11px] leading-relaxed text-indigo-950">
@@ -611,7 +621,21 @@ function AnalyticsContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {attendance.map((row) => {
+                  {attendance.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="px-3 py-6 text-center text-xs text-slate-500"
+                      >
+                        {t(
+                          lang,
+                          "Henüz veli onaylı öğrenci kaydı yok.",
+                          "No consented student records yet."
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    attendance.map((row) => {
                     const rate = Math.round(
                       (((row.week5_attended ? 1 : 0) +
                         (row.week6_attended ? 1 : 0)) /
@@ -677,7 +701,8 @@ function AnalyticsContent() {
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -838,7 +863,21 @@ function AnalyticsContent() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-[11px]">
-              {satisfaction.map((item) => (
+              {satisfaction.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-3 py-6 text-center text-xs text-slate-500"
+                  >
+                    {t(
+                      lang,
+                      "Henüz memnuniyet & SUS anketi yanıtı kaydedilmedi. Yanıtlar /assessment üzerinden geldikçe burada canlı listelenir.",
+                      "No satisfaction & SUS responses yet. Responses submitted on /assessment appear here live."
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                satisfaction.map((item) => (
                 <tr key={item.id} className="hover:bg-slate-50/80">
                   <td className="px-3 py-2.5 whitespace-nowrap">
                     <span className="font-mono font-bold text-slate-900">
@@ -872,7 +911,8 @@ function AnalyticsContent() {
                     &ldquo;{item.feedback_note}&rdquo;
                   </td>
                 </tr>
-              ))}
+              ))
+              )}
               {/* Summary Mean Row */}
               <tr className="border-t-2 border-slate-200 bg-teal-50/50 font-bold text-slate-900">
                 <td className="px-3 py-2.5">

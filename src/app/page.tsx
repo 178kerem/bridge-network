@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   Lock,
   PenTool,
-  RotateCcw,
   ShieldCheck,
   Sparkles,
   Users,
@@ -154,12 +153,12 @@ const COMPARISON_ROWS = [
 export default function HomePage() {
   const { lang, setWireframeMode } = useAppContext();
   const [kpi, setKpi] = useState({
-    gainPoints: "24.6",
-    attendanceRate: 86,
-    avgSatisfaction: "4.8",
-    questionCount: 7,
-    consentCount: 7,
-    pairedCount: 7,
+    gainPoints: "—",
+    attendanceRate: 0,
+    avgSatisfaction: "—",
+    questionCount: 0,
+    consentCount: 0,
+    pairedCount: 0,
   });
 
   const refreshKpis = () => {
@@ -183,8 +182,8 @@ export default function HomePage() {
     });
     const avgGainStr =
       pairedGains.length > 0
-        ? (pairedGains.reduce((s, g) => s + g, 0) / pairedGains.length).toFixed(1)
-        : "0.0";
+        ? `+${(pairedGains.reduce((s, g) => s + g, 0) / pairedGains.length).toFixed(1)}`
+        : "—";
 
     const totalSlots = state.attendance.length * 2;
     const attendedSlots = state.attendance.reduce(
@@ -201,7 +200,7 @@ export default function HomePage() {
             state.satisfaction.reduce((s, r) => s + r.overall_rating, 0) /
             state.satisfaction.length
           ).toFixed(1)
-        : "4.8";
+        : "—";
 
     setKpi({
       gainPoints: avgGainStr,
@@ -310,16 +309,6 @@ export default function HomePage() {
               {t(lang, "KVKK İlkeleriyle Uyumlu • Zero-PII", "Designed in Line with KVKK Principles • Zero-PII")}
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => dbStore.resetDemoData()}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-            title="Reset browser database to clean demo state"
-          >
-            <RotateCcw className="h-3 w-3" />
-            {t(lang, "Demo Verisini Sıfırla", "Reset Demo DB")}
-          </button>
         </div>
 
         <div className="mt-4 grid gap-6 lg:grid-cols-3">
@@ -378,23 +367,27 @@ export default function HomePage() {
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div className="rounded-lg bg-white p-2.5 border border-teal-100">
-                <div className="text-lg font-bold text-teal-700">+{kpi.gainPoints} puan</div>
+                <div className="text-lg font-bold text-teal-700">
+                  {kpi.gainPoints === "—" ? "—" : `${kpi.gainPoints} puan`}
+                </div>
                 <div className="text-[11px] text-slate-600">
                   {t(
                     lang,
-                    `Ön Gözlem (n=${kpi.pairedCount}, kontrol grubu yok)`,
-                    `First Obs. (n=${kpi.pairedCount}, no control grp)`
+                    `Ön Gözlem (n=${kpi.pairedCount})`,
+                    `First Obs. (n=${kpi.pairedCount})`
                   )}
                 </div>
               </div>
               <div className="rounded-lg bg-white p-2.5 border border-teal-100">
                 <div className="text-lg font-bold text-slate-900">%{kpi.attendanceRate}</div>
                 <div className="text-[11px] text-slate-600">
-                  {t(lang, "W5–6 Katılım (W7: Planlandı)", "W5–6 Attendance (W7: Pending)")}
+                  {t(lang, "W5–6 Katılım", "W5–6 Attendance")}
                 </div>
               </div>
               <div className="rounded-lg bg-white p-2.5 border border-teal-100">
-                <div className="text-lg font-bold text-slate-900">{kpi.avgSatisfaction} / 5</div>
+                <div className="text-lg font-bold text-slate-900">
+                  {kpi.avgSatisfaction === "—" ? "—" : `${kpi.avgSatisfaction} / 5`}
+                </div>
                 <div className="text-[11px] text-slate-600">
                   {t(lang, "Memnuniyet (Hedef ≥4)", "Satisfaction (Target ≥4)")}
                 </div>

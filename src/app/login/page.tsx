@@ -26,7 +26,7 @@ import type { ParentalConsent, UserAccount } from "@/types";
 type AuthTab = "login" | "student_register" | "mentor_register";
 
 function LoginContent() {
-  const { lang, currentUser, login, quickDemoLogin, logout, refreshUser } =
+  const { lang, currentUser, login, logout, refreshUser } =
     useAppContext();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -44,7 +44,17 @@ function LoginContent() {
   // Login form
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState("");
+
+  // Optional password change for signed-in users
+  const [showPassChange, setShowPassChange] = useState(false);
+  const [oldPass, setOldPass] = useState("");
+  const [newPass, setNewPass] = useState("");
+  const [passChangeMsg, setPassChangeMsg] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   // Student registration (Real Email 2-Step Parental Consent — Zero Simulation!)
   const [stuGrade, setStuGrade] = useState("12. Sınıf / YKS");
@@ -78,7 +88,9 @@ function LoginContent() {
   );
   const [mentorPassword, setMentorPassword] = useState("");
   const [mentorEthics, setMentorEthics] = useState(false);
+  const [mentorLoading, setMentorLoading] = useState(false);
   const [mentorError, setMentorError] = useState("");
+  const [stuSubmitting, setStuSubmitting] = useState(false);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -97,10 +109,12 @@ function LoginContent() {
     router.push(user.role === "tutor" ? "/tutor" : "/dashboard");
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
-    const res = login(identifier, password);
+    setLoginLoading(true);
+    const res = await login(identifier, password);
+    setLoginLoading(false);
     if (!res.ok) {
       setLoginError(res.error);
       return;
@@ -108,11 +122,23 @@ function LoginContent() {
     redirectAfterAuth(res.user);
   };
 
-  const handleQuickDemo = (accountId: string) => {
-    const user = quickDemoLogin(accountId);
-    if (user) {
-      redirectAfterAuth(user);
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    setPassChangeMsg(null);
+    const res = await dbStore.changePassword(currentUser.id, oldPass, newPass);
+    if (!res.ok) {
+      setPassChangeMsg({ ok: false, text: res.error });
+      return;
     }
+    setOldPass("");
+    setNewPass("");
+    setPassChangeMsg({
+      ok: true,
+      text: tr
+        ? "Şifreniz başarıyla güncellendi ve veritabanına kaydedildi."
+        : "Password updated and saved to database.",
+    });
   };
 
   // REAL EMAIL DELIVERY: sends 6-digit OTP to guardian's real inbox via EmailJS
@@ -154,7 +180,7 @@ function LoginContent() {
     setResendCooldown(60);
   };
 
-  const handleRegisterStudent = (e: React.FormEvent) => {
+  const handleRegisterStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     setStuError("");
     if (!otpChallenge) {
@@ -175,7 +201,8 @@ function LoginContent() {
       return;
     }
 
-    const res = dbStore.registerStudentWithConsent({
+    setStuSubmitting(true);
+    const res = await dbStore.registerStudentWithConsent({
       grade: stuGrade,
       password: stuPassword,
       contactSeed: guardianEmail,
@@ -186,6 +213,7 @@ function LoginContent() {
       acceptedSmallGroup,
       acceptedPrivacy,
     });
+    setStuSubmitting(false);
 
     if (!res.ok) {
       const nextLeft = Math.max(0, otpChallenge.attemptsLeft - 1);
@@ -204,10 +232,11 @@ function LoginContent() {
     setCreatedStudent({ user: res.user, consent: res.consent });
   };
 
-  const handleRegisterMentor = (e: React.FormEvent) => {
+  const handleRegisterMentor = async (e: React.FormEvent) => {
     e.preventDefault();
     setMentorError("");
-    const res = dbStore.registerMentor({
+    setMentorLoading(true);
+    const res = await dbStore.registerMentor({
       fullName: mentorName,
       email: mentorEmail,
       department: mentorDept,
@@ -215,6 +244,7 @@ function LoginContent() {
       password: mentorPassword,
       acceptedEthics: mentorEthics,
     });
+    setMentorLoading(false);
     if (!res.ok) {
       setMentorError(res.error);
       return;
@@ -264,7 +294,7 @@ function LoginContent() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href={currentUser.role === "tutor" ? "/tutor" : "/dashboard"}
               className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800"
@@ -273,12 +303,60 @@ function LoginContent() {
             </Link>
             <button
               type="button"
+              onClick={() => {
+                setShowPassChange((v) => !v);
+                setPassChangeMsg(null);
+              }}
+              className="rounded-lg border border-teal-300 bg-white px-3 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100"
+            >
+              {tr ? "Şifre Değiştir" : "Change Password"}
+            </button>
+            <button
+              type="button"
               onClick={logout}
               className="rounded-lg border border-teal-300 bg-white px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100"
             >
               {tr ? "Çıkış Yap" : "Sign Out"}
             </button>
           </div>
+          {showPassChange && (
+            <form
+              onSubmit={handleChangePassword}
+              className="mt-3 flex w-full flex-wrap items-center gap-2 border-t border-teal-200 pt-3"
+            >
+              <input
+                type="password"
+                required
+                value={oldPass}
+                onChange={(e) => setOldPass(e.target.value)}
+                placeholder={tr ? "Mevcut şifre" : "Current password"}
+                className="rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <input
+                type="password"
+                required
+                value={newPass}
+                onChange={(e) => setNewPass(e.target.value)}
+                placeholder={tr ? "Yeni şifre (en az 6 karakter)" : "New password (min 6)"}
+                className="rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+              >
+                {tr ? "Güncelle" : "Update"}
+              </button>
+              {passChangeMsg && (
+                <span
+                  className={`text-xs font-semibold ${
+                    passChangeMsg.ok ? "text-emerald-800" : "text-rose-700"
+                  }`}
+                >
+                  {passChangeMsg.text}
+                </span>
+              )}
+            </form>
+          )}
         </div>
       )}
 
@@ -468,121 +546,33 @@ function LoginContent() {
 
                 <button
                   type="submit"
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800"
+                  disabled={loginLoading}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 disabled:opacity-60"
                 >
-                  <LogIn className="h-4 w-4" />
-                  {tr ? "Giriş Yap" : "Sign In"}
+                  {loginLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <LogIn className="h-4 w-4" />
+                  )}
+                  {loginLoading
+                    ? tr
+                      ? "Doğrulanıyor..."
+                      : "Signing In..."
+                    : tr
+                    ? "Giriş Yap"
+                    : "Sign In"}
                 </button>
               </form>
 
-              {/* Quick Demo Account Picker */}
-              <div className="mt-7 border-t border-slate-100 pt-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    {tr
-                      ? "Hızlı Demo Hesapları (Tek Tıkla Dene)"
-                      : "Quick Demo Accounts (1-Click Test)"}
-                  </span>
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600">
-                    Öğr: 123456 • Mentor: mentor2026
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <p className="mb-1.5 text-[11px] font-bold text-emerald-800">
-                      🎓{" "}
-                      {tr
-                        ? "Veli Onaylı Öğrenci Hesapları (Canlı Ders Başlatamaz)"
-                        : "Consented Student Accounts (Cannot Host Live Class)"}
-                    </p>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        {
-                          id: "student-STD-01",
-                          code: "STD-01",
-                          sub: "12. Sınıf • Canlı Oda Var",
-                        },
-                        {
-                          id: "student-STD-05",
-                          code: "STD-05",
-                          sub: "12. Sınıf • Hint Kartı",
-                        },
-                        {
-                          id: "student-STD-07",
-                          code: "STD-07",
-                          sub: "12. Sınıf • Parabol",
-                        },
-                      ].map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => handleQuickDemo(s.id)}
-                          className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 text-left transition hover:border-emerald-400 hover:bg-emerald-100/70"
-                        >
-                          <p className="font-mono text-xs font-extrabold text-emerald-950">
-                            {s.code}
-                          </p>
-                          <p className="mt-0.5 text-[10px] text-emerald-800">
-                            {s.sub}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="mb-1.5 text-[11px] font-bold text-indigo-800">
-                      👨‍🏫{" "}
-                      {tr
-                        ? "Üniversiteli Mentor Hesapları (Canlı Ders & Analitik Yetkisi)"
-                        : "University Mentor Accounts (Live Hosting & Analytics)"}
-                    </p>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                      {[
-                        {
-                          id: "tutor-kerem",
-                          name: "Kerem Anıl Kol",
-                          dept: "Bilgisayar Müh.",
-                        },
-                        {
-                          id: "tutor-ayca",
-                          name: "Ayça Gökmen",
-                          dept: "MBG",
-                        },
-                        {
-                          id: "tutor-sude",
-                          name: "Şerife Sude A.",
-                          dept: "MBG",
-                        },
-                        {
-                          id: "tutor-azra",
-                          name: "Azra Helvacı",
-                          dept: "Mimarlık",
-                        },
-                        {
-                          id: "tutor-merve",
-                          name: "Merve Yılmaz",
-                          dept: "Mimarlık",
-                        },
-                      ].map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => handleQuickDemo(m.id)}
-                          className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-2.5 text-left transition hover:border-indigo-400 hover:bg-indigo-100/70"
-                        >
-                          <p className="truncate text-xs font-extrabold text-indigo-950">
-                            {m.name}
-                          </p>
-                          <p className="mt-0.5 truncate text-[10px] text-indigo-800">
-                            {m.dept}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+              <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600 space-y-1.5">
+                <p className="font-bold text-slate-800">
+                  {tr ? "Henüz hesabın yok mu?" : "Don't have an account yet?"}
+                </p>
+                <p className="leading-relaxed">
+                  {tr
+                    ? "Lise öğrencileri yukarıdaki 'Öğrenci Kayıt' sekmesinden veli e-posta doğrulamasıyla anonim STD-XX hesabı açabilir. Üniversiteli gönüllü mentorlar mevcut ekip davet koduyla 'Mentor Kayıt' sekmesinden katılabilir."
+                    : "High school students can create an anonymized STD-XX account via 'Student Sign Up' with guardian email verification. University mentors join via 'Mentor Sign Up' using a single-use invite code."}
+                </p>
               </div>
             </div>
           )}
@@ -870,11 +860,19 @@ function LoginContent() {
 
                     <button
                       type="submit"
-                      disabled={!canSubmitStudent}
+                      disabled={!canSubmitStudent || stuSubmitting}
                       className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
                     >
-                      <ShieldCheck className="h-4 w-4" />
-                      {canSubmitStudent
+                      {stuSubmitting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="h-4 w-4" />
+                      )}
+                      {stuSubmitting
+                        ? tr
+                          ? "Hesap Oluşturuluyor..."
+                          : "Creating Account..."
+                        : canSubmitStudent
                         ? tr
                           ? "Maildeki Kodu Doğrula & Anonim Hesap Oluştur"
                           : "Verify Emailed Code & Create Anonymized Account"
@@ -998,10 +996,21 @@ function LoginContent() {
 
                 <button
                   type="submit"
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-700 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-800"
+                  disabled={mentorLoading}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-700 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-800 disabled:opacity-60"
                 >
-                  <UserCheck className="h-4 w-4" />
-                  {tr ? "Mentor Hesabı Oluştur" : "Create Mentor Account"}
+                  {mentorLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <UserCheck className="h-4 w-4" />
+                  )}
+                  {mentorLoading
+                    ? tr
+                      ? "Mentor Hesabı Oluşturuluyor..."
+                      : "Creating Mentor Account..."
+                    : tr
+                    ? "Mentor Hesabı Oluştur"
+                    : "Create Mentor Account"}
                 </button>
               </form>
             </div>

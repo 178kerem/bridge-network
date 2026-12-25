@@ -21,6 +21,7 @@ import type {
   AssessmentSubmission,
   ParentalConsent,
   SatisfactionResponse,
+  SurveyTopic,
 } from "@/types";
 
 function AssessmentContent() {
@@ -61,6 +62,11 @@ function AssessmentContent() {
   const [feedbackNote, setFeedbackNote] = useState("");
   const [susSavedMsg, setSusSavedMsg] = useState("");
 
+  // Topic Needs Survey state (Live DB-backed)
+  const [surveyTopics, setSurveyTopics] = useState<SurveyTopic[]>([]);
+  const [selectedSurveyKeys, setSelectedSurveyKeys] = useState<string[]>([]);
+  const [topicSurveySavedMsg, setTopicSurveySavedMsg] = useState("");
+
   // Database records
   const [consents, setConsents] = useState<ParentalConsent[]>([]);
   const [assessments, setAssessments] = useState<AssessmentSubmission[]>([]);
@@ -71,6 +77,7 @@ function AssessmentContent() {
     setConsents(allConsents);
     setAssessments(dbStore.listAssessments());
     setSatisfaction(dbStore.listSatisfaction());
+    setSurveyTopics(dbStore.listSurveyTopics());
 
     if (currentUser?.role === "student") {
       setSusRole("student");
@@ -195,6 +202,29 @@ function AssessmentContent() {
         lang,
         "Anonim memnuniyet & SUS değerlendirmeniz kaydedildi!",
         "Your anonymized satisfaction & SUS response has been recorded!"
+      )
+    );
+    loadAll();
+  };
+
+  const toggleSurveyKey = (topicKey: string) => {
+    setSelectedSurveyKeys((prev) =>
+      prev.includes(topicKey)
+        ? prev.filter((k) => k !== topicKey)
+        : [...prev, topicKey]
+    );
+  };
+
+  const handleTopicSurveySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedSurveyKeys.length === 0) return;
+    dbStore.submitTopicSurveyVote(selectedSurveyKeys);
+    setSelectedSurveyKeys([]);
+    setTopicSurveySavedMsg(
+      t(
+        lang,
+        "Konu ihtiyaç anketi oylarınız veritabanına kaydedildi! Analitik grafikleri anlık güncellendi.",
+        "Your math topic survey votes were saved to the database!"
       )
     );
     loadAll();
@@ -832,30 +862,107 @@ function AssessmentContent() {
             </button>
           </form>
 
-          <div className="wf-card lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
-            <h2 className="text-sm font-bold text-slate-900">
-              {t(lang, "Kayıtlı Anonim Memnuniyet & SUS Yanıtları", "Recorded Anonymized Satisfaction & SUS Responses")}
-            </h2>
-            <div className="space-y-3">
-              {scopedSatisfaction.map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-1.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-slate-900">
-                      {item.participant_code}{" "}
-                      <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-sans font-semibold text-slate-600 border border-slate-200">
-                        {item.respondent_role.toUpperCase()}
-                      </span>
-                    </span>
-                    <span className="font-mono font-bold text-teal-800">
-                      ★ {item.overall_rating}/5 • SUS {item.sus_score}
-                    </span>
-                  </div>
-                  <p className="text-slate-700">&ldquo;{item.feedback_note}&rdquo;</p>
+          <div className="lg:col-span-6 space-y-5">
+            {/* Live DB-Backed Math Needs Topic Survey */}
+            <form
+              onSubmit={handleTopicSurveySubmit}
+              className="wf-card rounded-2xl border border-teal-200 bg-white p-5 shadow-sm space-y-3"
+            >
+              <div>
+                <span className="rounded border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-900">
+                  CANLI VERİTABANI ANKETİ • SUPABASE
+                </span>
+                <h2 className="mt-1.5 text-sm font-bold text-slate-900">
+                  {t(
+                    lang,
+                    "En Çok Zorlandığın Matematik Konuları Anketi",
+                    "Most Challenging Math Topics Survey"
+                  )}
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  {t(
+                    lang,
+                    "En çok zorlandığın 1–3 konuyu seçip gönder; sonuçlar doğrudan veritabanına işlenir.",
+                    "Select 1–3 topics you find hardest; votes sync live to the database."
+                  )}
+                </p>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {surveyTopics.map((topic) => {
+                  const checked = selectedSurveyKeys.includes(topic.topic_key);
+                  return (
+                    <button
+                      key={topic.topic_key}
+                      type="button"
+                      onClick={() => toggleSurveyKey(topic.topic_key)}
+                      className={`rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                        checked
+                          ? "border-teal-700 bg-teal-50 text-teal-950 ring-1 ring-teal-600"
+                          : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-teal-300"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{lang === "tr" ? topic.label_tr : topic.label_en}</span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {topic.difficulty_votes} oy
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {topicSurveySavedMsg && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+                  {topicSurveySavedMsg}
                 </div>
-              ))}
+              )}
+
+              <button
+                type="submit"
+                disabled={selectedSurveyKeys.length === 0}
+                className="w-full rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {t(
+                  lang,
+                  `Konu Anketi Oyumu Gönder (${selectedSurveyKeys.length} seçili)`,
+                  `Submit Topic Survey Vote (${selectedSurveyKeys.length} selected)`
+                )}
+              </button>
+            </form>
+
+            <div className="wf-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+              <h2 className="text-sm font-bold text-slate-900">
+                {t(lang, "Kayıtlı Anonim Memnuniyet & SUS Yanıtları", "Recorded Anonymized Satisfaction & SUS Responses")}
+              </h2>
+              <div className="space-y-3">
+                {scopedSatisfaction.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-500">
+                    {t(lang, "Henüz kayıtlı değerlendirme yok.", "No recorded feedback yet.")}
+                  </p>
+                ) : (
+                  scopedSatisfaction.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono font-bold text-slate-900">
+                          {item.participant_code}{" "}
+                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-sans font-semibold text-slate-600 border border-slate-200">
+                            {item.respondent_role.toUpperCase()}
+                          </span>
+                        </span>
+                        <span className="font-mono font-bold text-teal-800">
+                          ★ {item.overall_rating}/5 • SUS {item.sus_score}
+                        </span>
+                      </div>
+                      <p className="text-slate-700">&ldquo;{item.feedback_note}&rdquo;</p>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         </div>

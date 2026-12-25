@@ -25,7 +25,6 @@ interface AppContextValue {
   cloudStatus: CloudSyncStatus;
   cloudError: string;
   reconnectCloud: () => Promise<void>;
-  // Auth & per-user session state (v2.0)
   currentUser: UserAccount | null;
   authReady: boolean;
   notifications: UserNotification[];
@@ -33,8 +32,7 @@ interface AppContextValue {
   login: (
     identifier: string,
     password: string
-  ) => { ok: true; user: UserAccount } | { ok: false; error: string };
-  quickDemoLogin: (accountId: string) => UserAccount | null;
+  ) => Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }>;
   logout: () => void;
   refreshUser: () => void;
 }
@@ -72,10 +70,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
 
     syncAll();
-    setAuthReady(true);
 
     const unsub = subscribeDatabase(syncAll);
-    void dbStore.initCloudSync().then(syncAll);
+    void dbStore.initCloudSync().then(() => {
+      syncAll();
+      setAuthReady(true);
+    });
     return unsub;
   }, [refreshUser]);
 
@@ -99,18 +99,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshUser();
   };
 
-  const login = (identifier: string, password: string) => {
-    const res = dbStore.login(identifier, password);
+  const login = async (identifier: string, password: string) => {
+    const res = await dbStore.login(identifier, password);
     if (res.ok) {
       refreshUser();
     }
     return res;
-  };
-
-  const quickDemoLogin = (accountId: string) => {
-    const user = dbStore.quickDemoLogin(accountId);
-    refreshUser();
-    return user;
   };
 
   const logout = () => {
@@ -137,7 +131,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notifications,
         unreadCount,
         login,
-        quickDemoLogin,
         logout,
         refreshUser,
       }}

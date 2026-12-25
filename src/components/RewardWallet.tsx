@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useAppContext } from "./AppProvider";
 import { t, TOPIC_LABELS } from "@/lib/i18n";
+import { dbStore } from "@/lib/store";
 import type { WalletTransaction } from "@/types";
 
 interface RewardWalletProps {
@@ -24,15 +25,12 @@ export function RewardWallet({ transactions }: RewardWalletProps) {
   );
 
   const tutors = useMemo(() => {
-    const baseTutors = [
-      "Kerem Anıl Kol",
-      "Ayça Gökmen",
-      "Şerife Sude Avanoğlu",
-      "Azra Helvacı",
-      "Merve Yılmaz",
-    ];
+    const dbTutors = dbStore
+      .listAccounts()
+      .filter((a) => a.role === "tutor")
+      .map((a) => a.display_name);
     return Array.from(
-      new Set([...baseTutors, ...transactions.map((tr) => tr.tutor_name)])
+      new Set([...dbTutors, ...transactions.map((tr) => tr.tutor_name)])
     );
   }, [transactions]);
 
@@ -132,7 +130,7 @@ export function RewardWallet({ transactions }: RewardWalletProps) {
           className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800"
         >
           <option value="all">
-            {t(lang, "Tüm Pilot Mentorlar (5 Kişi)", "All Pilot Tutors (5 Cohort)")}
+            {t(lang, `Tüm Mentorlar (${tutors.length} Kişi)`, `All Mentors (${tutors.length})`)}
           </option>
           {tutors.map((tutor) => (
             <option key={tutor} value={tutor}>

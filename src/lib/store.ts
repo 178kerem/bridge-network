@@ -25,7 +25,6 @@ import type { BoardSnapshot, LiveChatMessage } from "./liveSync";
 import {
   createGuardianProofHash,
   generateMentorInviteCode,
-  generateSixDigitOtp,
   hashSecret,
 } from "./authCrypto";
 import { verifyGuardianOtpChallenge } from "./guardianEmail";
@@ -33,11 +32,14 @@ import {
   createDefaultBoardForQuestion,
   createDefaultChatForQuestion,
 } from "./boardDefaults";
-import { createInitialDatabase, createMathQuestionSvg } from "./seed";
+import {
+  createInitialDatabase,
+  createMathQuestionSvg,
+  DEFAULT_SURVEY_TOPICS,
+} from "./seed";
 import { getSupabaseClient, getSupabaseConfig } from "./supabase";
 
-const STORAGE_KEY = "kopru_agi_db_v5";
-const AUDIT_FIX_KEY = "kopru_agi_w6_audit_fix_v1";
+const STORAGE_KEY = "kopru_agi_db_v6";
 const AUTH_SESSION_KEY = "kopru_agi_auth_user_id";
 const CHANGE_EVENT = "kopru_agi_db_changed";
 
@@ -61,117 +63,49 @@ function readState(): DatabaseState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const seeded = createInitialDatabase();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
+      const fresh = createInitialDatabase();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+      return fresh;
     }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    if (parsed.version !== 5 || !Array.isArray(parsed.questions)) {
-      const seeded = createInitialDatabase();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
+    if (parsed.version !== 6) {
+      const fresh = createInitialDatabase();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+      return fresh;
     }
-    const fallback = createInitialDatabase();
-    const mapLegacyTutor = (name: string | null) => {
-      if (name === "Pilot Mentor #4") return "Azra Helvacı";
-      if (name === "Pilot Mentor #5") return "Merve Yılmaz";
-      return name;
-    };
-
-    let resolvedAttendance = Array.isArray(parsed.attendance)
-      ? parsed.attendance
-      : fallback.attendance;
-    let resolvedSatisfaction = Array.isArray(parsed.satisfaction)
-      ? parsed.satisfaction
-      : fallback.satisfaction;
-
-    // One-time non-destructive audit fix: clear placeholder Week 7 checkmarks & backfill missing STD-04..06 SUS items
-    if (!window.localStorage.getItem(AUDIT_FIX_KEY)) {
-      resolvedAttendance = resolvedAttendance.map((row) => ({
-        ...row,
-        week7_attended: false,
-      }));
-      const existingCodes = new Set(
-        resolvedSatisfaction.map((s) => s.participant_code)
-      );
-      const missingSeeds = fallback.satisfaction.filter(
-        (s) => !existingCodes.has(s.participant_code)
-      );
-      if (missingSeeds.length > 0) {
-        let maxId = resolvedSatisfaction.reduce((m, s) => Math.max(m, s.id), 0);
-        resolvedSatisfaction = [
-          ...resolvedSatisfaction,
-          ...missingSeeds.map((s) => ({ ...s, id: ++maxId })),
-        ];
-      }
-      const migrated: DatabaseState = {
-        ...fallback,
-        ...parsed,
-        version: 5,
-        accounts:
-          Array.isArray(parsed.accounts) && parsed.accounts.length > 0
-            ? parsed.accounts
-            : fallback.accounts,
-        live_sessions: Array.isArray(parsed.live_sessions)
-          ? parsed.live_sessions
-          : fallback.live_sessions,
-        notifications: Array.isArray(parsed.notifications)
-          ? parsed.notifications
-          : fallback.notifications,
-        mentor_invites:
-          Array.isArray(parsed.mentor_invites) &&
-          parsed.mentor_invites.length > 0
-            ? parsed.mentor_invites
-            : fallback.mentor_invites,
-        attendance: resolvedAttendance,
-        satisfaction: resolvedSatisfaction,
-        questions: (parsed.questions ?? []).map((q) => ({
-          ...q,
-          owner_id: q.owner_id ?? `student-${q.student_code}`,
-          assigned_tutor: mapLegacyTutor(q.assigned_tutor),
-        })),
-        wallet_transactions: (parsed.wallet_transactions ?? []).map((tr) => ({
-          ...tr,
-          tutor_name: mapLegacyTutor(tr.tutor_name) ?? tr.tutor_name,
-        })),
-        question_boards: parsed.question_boards ?? {},
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
-      window.localStorage.setItem(AUDIT_FIX_KEY, "done");
-      return migrated;
-    }
-
+    const empty = createInitialDatabase();
     return {
-      ...fallback,
+      ...empty,
       ...parsed,
-      version: 5,
-      accounts:
-        Array.isArray(parsed.accounts) && parsed.accounts.length > 0
-          ? parsed.accounts
-          : fallback.accounts,
+      version: 6,
+      accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
       live_sessions: Array.isArray(parsed.live_sessions)
         ? parsed.live_sessions
-        : fallback.live_sessions,
+        : [],
       notifications: Array.isArray(parsed.notifications)
         ? parsed.notifications
-        : fallback.notifications,
-      mentor_invites:
-        Array.isArray(parsed.mentor_invites) && parsed.mentor_invites.length > 0
-          ? parsed.mentor_invites
-          : fallback.mentor_invites,
-      attendance: resolvedAttendance,
-      satisfaction: resolvedSatisfaction,
-      questions: (parsed.questions ?? []).map((q) => ({
-        ...q,
-        owner_id: q.owner_id ?? `student-${q.student_code}`,
-        assigned_tutor: mapLegacyTutor(q.assigned_tutor),
-      })),
-      wallet_transactions: (parsed.wallet_transactions ?? []).map((tr) => ({
-        ...tr,
-        tutor_name: mapLegacyTutor(tr.tutor_name) ?? tr.tutor_name,
-      })),
+        : [],
+      mentor_invites: Array.isArray(parsed.mentor_invites)
+        ? parsed.mentor_invites
+        : [],
+      questions: Array.isArray(parsed.questions) ? parsed.questions : [],
       question_boards: parsed.question_boards ?? {},
-    } as DatabaseState;
+      wallet_transactions: Array.isArray(parsed.wallet_transactions)
+        ? parsed.wallet_transactions
+        : [],
+      parental_consents: Array.isArray(parsed.parental_consents)
+        ? parsed.parental_consents
+        : [],
+      assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
+      attendance: Array.isArray(parsed.attendance) ? parsed.attendance : [],
+      satisfaction: Array.isArray(parsed.satisfaction)
+        ? parsed.satisfaction
+        : [],
+      survey_topics:
+        Array.isArray(parsed.survey_topics) && parsed.survey_topics.length > 0
+          ? parsed.survey_topics
+          : DEFAULT_SURVEY_TOPICS,
+    };
   } catch {
     return createInitialDatabase();
   }
@@ -182,7 +116,7 @@ function writeState(next: DatabaseState): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch (err) {
-    console.warn("localStorage quota exceeded while saving DB:", err);
+    console.warn("localStorage quota exceeded while saving DB cache:", err);
   }
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
@@ -216,7 +150,7 @@ export function getCloudSyncInfo(): {
 }
 
 /**
- * Generates an anonymized student code (e.g., STD-08) and strips any accidental real names.
+ * Generates an anonymized student code (e.g., STD-01, STD-02) strictly from real DB records.
  */
 export function sanitizeStudentCode(input?: string): string {
   const cleaned = (input ?? "").trim().toUpperCase();
@@ -235,26 +169,12 @@ export function sanitizeStudentCode(input?: string): string {
     .map((code) => Number(code.replace(/^STD-/, "")))
     .filter((n) => Number.isFinite(n));
 
-  const nextNum = (existingNums.length > 0 ? Math.max(...existingNums) : 7) + 1;
+  const nextNum = (existingNums.length > 0 ? Math.max(...existingNums) : 0) + 1;
   return `STD-${String(nextNum).padStart(2, "0")}`;
 }
 
-function maskContactForDisplay(contact: string): string {
-  const trimmed = contact.trim();
-  if (trimmed.includes("@")) {
-    const [local, domain] = trimmed.split("@");
-    const prefix = local.slice(0, Math.min(2, local.length));
-    return `${prefix}***@${domain}`;
-  }
-  const digits = trimmed.replace(/\D/g, "");
-  if (digits.length >= 4) {
-    return `${digits.slice(0, 2)}** *** ** ${digits.slice(-2)}`;
-  }
-  return "*** (Gizli)";
-}
-
 function createMaskedVerificationHash(seedInput: string): string {
-  return createGuardianProofHash(seedInput, "legacy-consent");
+  return createGuardianProofHash(seedInput, "consent-proof");
 }
 
 function pushNotificationToState(
@@ -283,6 +203,10 @@ function pushNotificationToState(
   return { nextState, created };
 }
 
+/**
+ * Pulls 100% live records from all 12 Supabase PostgreSQL tables into client cache.
+ * Zero fake/demo users or sample records are ever injected.
+ */
 async function pullAllFromSupabase(): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
@@ -336,7 +260,7 @@ async function pullAllFromSupabase(): Promise<void> {
       .order("created_at", { ascending: false }),
   ]);
 
-  const coreError =
+  const firstError =
     qRes.error ||
     bRes.error ||
     wRes.error ||
@@ -344,74 +268,23 @@ async function pullAllFromSupabase(): Promise<void> {
     aRes.error ||
     attRes.error ||
     satRes.error ||
-    sRes.error;
+    sRes.error ||
+    accRes.error ||
+    liveRes.error ||
+    notifRes.error ||
+    inviteRes.error;
 
-  if (coreError) {
-    throw new Error(coreError.message);
+  if (firstError) {
+    throw new Error(firstError.message);
   }
 
-  const localSnapshot = readState();
-  const initial = createInitialDatabase();
-
-  // Auto-seed brand-new empty Supabase database on first connection
-  if ((qRes.data?.length ?? 0) === 0 && (sRes.data?.length ?? 0) === 0) {
-    await supabase.from("questions").upsert(initial.questions);
-    await supabase.from("wallet_transactions").upsert(initial.wallet_transactions);
-    await supabase.from("parental_consents").upsert(initial.parental_consents);
-    await supabase.from("assessments").upsert(initial.assessments);
-    await supabase.from("attendance").upsert(initial.attendance);
-    await supabase.from("satisfaction").upsert(initial.satisfaction);
-    await supabase.from("survey_topics").upsert(initial.survey_topics);
-    if (!accRes.error) {
-      await supabase.from("accounts").upsert(initial.accounts);
-    }
-    if (!liveRes.error) {
-      await supabase.from("live_sessions").upsert(initial.live_sessions);
-    }
-    if (!notifRes.error) {
-      await supabase.from("notifications").upsert(initial.notifications);
-    }
-    if (!inviteRes.error) {
-      await supabase.from("mentor_invites").upsert(initial.mentor_invites);
-    }
-    writeState(initial);
-    return;
-  }
-
-  // If v2.0 tables exist in Supabase and are empty, seed them cleanly
-  let resolvedAccounts = localSnapshot.accounts;
-  if (!accRes.error) {
-    if ((accRes.data?.length ?? 0) === 0) {
-      await supabase.from("accounts").upsert(initial.accounts);
-      resolvedAccounts = initial.accounts;
-    } else {
-      resolvedAccounts = (accRes.data ?? []) as UserAccount[];
-    }
-  }
-
-  let resolvedLiveSessions = localSnapshot.live_sessions;
-  if (!liveRes.error) {
-    resolvedLiveSessions = (liveRes.data ?? []) as LiveSessionRecord[];
-  }
-
-  let resolvedNotifications = localSnapshot.notifications;
-  if (!notifRes.error) {
-    if ((notifRes.data?.length ?? 0) === 0) {
-      await supabase.from("notifications").upsert(initial.notifications);
-      resolvedNotifications = initial.notifications;
-    } else {
-      resolvedNotifications = (notifRes.data ?? []) as UserNotification[];
-    }
-  }
-
-  let resolvedInvites = localSnapshot.mentor_invites;
-  if (!inviteRes.error) {
-    if ((inviteRes.data?.length ?? 0) === 0) {
-      await supabase.from("mentor_invites").upsert(initial.mentor_invites);
-      resolvedInvites = initial.mentor_invites;
-    } else {
-      resolvedInvites = (inviteRes.data ?? []) as MentorInviteRecord[];
-    }
+  // Only ensure the 6 empty structural math topic rows exist if survey_topics is empty
+  let resolvedTopics = (sRes.data ?? []) as SurveyTopic[];
+  if (resolvedTopics.length === 0) {
+    await supabase
+      .from("survey_topics")
+      .upsert(DEFAULT_SURVEY_TOPICS, { onConflict: "topic_key" });
+    resolvedTopics = DEFAULT_SURVEY_TOPICS;
   }
 
   const boardsMap: Record<string, QuestionBoardRecord> = {};
@@ -421,11 +294,11 @@ async function pullAllFromSupabase(): Promise<void> {
   });
 
   writeState({
-    version: 5,
-    accounts: resolvedAccounts,
-    live_sessions: resolvedLiveSessions,
-    notifications: resolvedNotifications,
-    mentor_invites: resolvedInvites,
+    version: 6,
+    accounts: (accRes.data ?? []) as UserAccount[],
+    live_sessions: (liveRes.data ?? []) as LiveSessionRecord[],
+    notifications: (notifRes.data ?? []) as UserNotification[],
+    mentor_invites: (inviteRes.data ?? []) as MentorInviteRecord[],
     questions: (qRes.data ?? []) as QuestionItem[],
     question_boards: boardsMap,
     wallet_transactions: (wRes.data ?? []) as WalletTransaction[],
@@ -433,7 +306,7 @@ async function pullAllFromSupabase(): Promise<void> {
     assessments: (aRes.data ?? []) as AssessmentSubmission[],
     attendance: (attRes.data ?? []) as AttendanceRecord[],
     satisfaction: (satRes.data ?? []) as SatisfactionResponse[],
-    survey_topics: (sRes.data ?? []) as SurveyTopic[],
+    survey_topics: resolvedTopics,
   });
 }
 
@@ -442,6 +315,15 @@ const boardSaveTimers = new Map<number, ReturnType<typeof setTimeout>>();
 export const dbStore = {
   getState(): DatabaseState {
     return readState();
+  },
+
+  async refreshFromCloud(): Promise<void> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    await pullAllFromSupabase();
+    currentCloudStatus = "connected";
+    currentCloudError = "";
+    emitChange();
   },
 
   async initCloudSync(force = false): Promise<void> {
@@ -487,15 +369,9 @@ export const dbStore = {
       currentCloudError =
         err instanceof Error
           ? err.message
-          : "Supabase bağlantısı kurulamadı (schema.sql çalıştırıldı mı?)";
+          : "Supabase bağlantısı kurulamadı.";
       emitChange();
     }
-  },
-
-  resetDemoData(): DatabaseState {
-    const fresh = createInitialDatabase();
-    writeState(fresh);
-    return fresh;
   },
 
   // ================= AUTH & PER-USER ACCOUNTS =================
@@ -509,7 +385,7 @@ export const dbStore = {
     if (!savedId) return null;
     const state = readState();
     const found = state.accounts.find((a) => a.id === savedId) ?? null;
-    if (!found) {
+    if (!found && currentCloudStatus === "connected") {
       window.localStorage.removeItem(AUTH_SESSION_KEY);
       return null;
     }
@@ -526,10 +402,10 @@ export const dbStore = {
     emitChange();
   },
 
-  login(
+  async login(
     identifier: string,
     password: string
-  ): { ok: true; user: UserAccount } | { ok: false; error: string } {
+  ): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }> {
     const cleanId = identifier.trim().toLowerCase();
     const cleanPass = password.trim();
     if (!cleanId || !cleanPass) {
@@ -537,6 +413,13 @@ export const dbStore = {
         ok: false,
         error: "Kullanıcı kodu/e-posta ve şifre alanları zorunludur.",
       };
+    }
+
+    // Always pull fresh accounts from Supabase before authenticating
+    try {
+      await this.refreshFromCloud();
+    } catch {
+      // Fallback to cached state if temporarily offline
     }
 
     const state = readState();
@@ -547,7 +430,7 @@ export const dbStore = {
       return {
         ok: false,
         error:
-          "Bu kod veya e-posta ile kayıtlı bir hesap bulunamadı. Yeni öğrenciyseniz önce Veli Onaylı Kayıt adımını tamamlayın.",
+          "Bu kod veya e-posta ile kayıtlı bir hesap bulunamadı. Yeni öğrenciyseniz önce Veli E-posta Onaylı Kayıt adımını tamamlayın.",
       };
     }
 
@@ -558,7 +441,6 @@ export const dbStore = {
       };
     }
 
-    // Hard safety invariant: student accounts without verified parental consent cannot sign in
     if (
       matched.role === "student" &&
       (!matched.consent_code || !matched.guardian_verified_hash)
@@ -574,76 +456,57 @@ export const dbStore = {
     return { ok: true, user: matched };
   },
 
-  quickDemoLogin(accountId: string): UserAccount | null {
-    const state = readState();
-    const matched = state.accounts.find((a) => a.id === accountId) ?? null;
-    if (!matched) return null;
-    if (
-      matched.role === "student" &&
-      (!matched.consent_code || !matched.guardian_verified_hash)
-    ) {
-      return null;
-    }
-    this.setCurrentUserId(matched.id);
-    return matched;
-  },
-
   logout(): void {
     this.setCurrentUserId(null);
   },
 
-  /**
-   * Step 1 of Hard-Enforced Guardian Consent Registration:
-   * Validates guardian contact format and generates a 6-digit one-time verification code.
-   * Plaintext guardian contact is NEVER persisted to the database.
-   */
-  requestGuardianOtp(
-    contactInput: string
-  ):
-    | { ok: true; otpCode: string; maskedContact: string; expiresAt: string }
-    | { ok: false; error: string } {
-    const trimmed = contactInput.trim();
-    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
-    const digitCount = trimmed.replace(/\D/g, "").length;
-    const isPhone = digitCount >= 10 && digitCount <= 13;
-
-    if (!isEmail && !isPhone) {
-      return {
-        ok: false,
-        error:
-          "Geçerli bir veli e-posta adresi veya 10 haneli telefon numarası girin (veritabanına asla açık metin kaydedilmez).",
-      };
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (newPassword.trim().length < 6) {
+      return { ok: false, error: "Yeni şifre en az 6 karakter olmalıdır." };
+    }
+    const state = readState();
+    const user = state.accounts.find((a) => a.id === userId);
+    if (!user) {
+      return { ok: false, error: "Hesap bulunamadı." };
+    }
+    if (user.password_hash !== hashSecret(currentPassword)) {
+      return { ok: false, error: "Mevcut şifre hatalı." };
     }
 
-    const otpCode = generateSixDigitOtp();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    return {
-      ok: true,
-      otpCode,
-      maskedContact: maskContactForDisplay(trimmed),
-      expiresAt,
-    };
+    const nextHash = hashSecret(newPassword);
+    const accounts = state.accounts.map((a) =>
+      a.id === userId ? { ...a, password_hash: nextHash } : a
+    );
+    writeState({ ...state, accounts });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      await supabase
+        .from("accounts")
+        .update({ password_hash: nextHash })
+        .eq("id", userId);
+    }
+    return { ok: true };
   },
 
-  /**
-   * Step 2 of Hard-Enforced Guardian Consent Registration:
-   * Strictly blocks account creation unless ALL 3 Child Safety/KVKK pledges are checked
-   * AND the 6-digit Guardian OTP matches exactly.
-   */
-  registerStudentWithConsent(input: {
+  async registerStudentWithConsent(input: {
     grade: string;
     password: string;
     contactSeed: string;
     enteredOtp: string;
-    expectedOtp?: string;
-    expectedOtpHash?: string;
-    expiresAt?: string;
+    expectedOtpHash: string;
+    expiresAt: string;
     acceptedSafety: boolean;
     acceptedSmallGroup: boolean;
     acceptedPrivacy: boolean;
-  }):
+  }): Promise<
     | { ok: true; user: UserAccount; consent: ParentalConsent }
-    | { ok: false; error: string } {
+    | { ok: false; error: string }
+  > {
     if (
       !input.acceptedSafety ||
       !input.acceptedSmallGroup ||
@@ -656,10 +519,7 @@ export const dbStore = {
       };
     }
 
-    if (
-      !input.contactSeed.trim() ||
-      (!input.expectedOtpHash && !input.expectedOtp)
-    ) {
+    if (!input.contactSeed.trim() || !input.expectedOtpHash) {
       return {
         ok: false,
         error:
@@ -667,30 +527,18 @@ export const dbStore = {
       };
     }
 
-    // Verify against real email OTP hash (preferred — plaintext OTP never stored in UI)
-    if (input.expectedOtpHash) {
-      const check = verifyGuardianOtpChallenge(
-        input.enteredOtp,
-        input.expectedOtpHash,
-        input.expiresAt ?? new Date(Date.now() + 60_000).toISOString()
-      );
-      if (!check.valid) {
-        return {
-          ok: false,
-          error:
-            check.reason === "expired"
-              ? "Doğrulama kodunun 10 dakikalık süresi doldu. Lütfen veli e-postasına yeni kod gönderin."
-              : "6 haneli Veli Onay Kodu hatalı! E-postaya gelen kodu doğru girmeden üyelik oluşturulamaz.",
-        };
-      }
-    } else if (
-      !/^\d{6}$/.test(input.enteredOtp.trim()) ||
-      input.enteredOtp.trim() !== (input.expectedOtp ?? "").trim()
-    ) {
+    const check = verifyGuardianOtpChallenge(
+      input.enteredOtp,
+      input.expectedOtpHash,
+      input.expiresAt
+    );
+    if (!check.valid) {
       return {
         ok: false,
         error:
-          "6 haneli Veli Onay Kodu eşleşmiyor! Onaysız öğrenci hesabı oluşturulması sistem tarafından engellendi.",
+          check.reason === "expired"
+            ? "Doğrulama kodunun 10 dakikalık süresi doldu. Lütfen veli e-postasına yeni kod gönderin."
+            : "6 haneli Veli Onay Kodu hatalı! E-postaya gelen kodu doğru girmeden üyelik oluşturulamaz.",
       };
     }
 
@@ -699,6 +547,13 @@ export const dbStore = {
         ok: false,
         error: "Öğrenci şifresi en az 6 karakter olmalıdır.",
       };
+    }
+
+    // Refresh from cloud first so STD-XX sequence never collides across devices
+    try {
+      await this.refreshFromCloud();
+    } catch {
+      // Proceed with local cache if offline
     }
 
     const state = readState();
@@ -728,7 +583,7 @@ export const dbStore = {
       id: `student-${anonCode}`,
       role: "student",
       identifier: anonCode,
-      display_name: anonCode, // Strict Zero-PII: never store real student name
+      display_name: anonCode,
       password_hash: hashSecret(input.password),
       grade: input.grade,
       consent_code: consentCode,
@@ -755,7 +610,6 @@ export const dbStore = {
         : [...state.attendance, newAttendance],
     };
 
-    // Welcome notification for new student
     nextState = pushNotificationToState(nextState, {
       recipient_id: newUser.id,
       title_tr: `Hoş Geldin ${anonCode}! Veli Onayın Doğrulandı`,
@@ -765,13 +619,12 @@ export const dbStore = {
       href: "/dashboard",
     }).nextState;
 
-    // Notify mentors
     nextState = pushNotificationToState(nextState, {
       recipient_id: "ALL_TUTORS",
       title_tr: `Yeni Veli Onaylı Öğrenci: ${anonCode}`,
       title_en: `New Consented Student: ${anonCode}`,
-      body_tr: `${anonCode} (${input.grade}) 2 aşamalı veli doğrulamasıyla (${consentCode}) platforma katıldı.`,
-      body_en: `${anonCode} (${input.grade}) joined with 2-step guardian verification (${consentCode}).`,
+      body_tr: `${anonCode} (${input.grade}) e-posta veli doğrulamasıyla (${consentCode}) platforma katıldı.`,
+      body_en: `${anonCode} (${input.grade}) joined with email guardian verification (${consentCode}).`,
       href: "/assessment",
     }).nextState;
 
@@ -780,22 +633,11 @@ export const dbStore = {
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      void supabase.from("accounts").upsert(newUser).then(() => {});
-      void supabase
-        .from("parental_consents")
-        .upsert({
-          id: newConsent.id,
-          consent_code: newConsent.consent_code,
-          student_code: newConsent.student_code,
-          grade: newConsent.grade,
-          guardian_verified_hash: newConsent.guardian_verified_hash,
-          accepted_safety_rules: true,
-          accepted_small_group: true,
-          accepted_privacy: true,
-          signed_at: newConsent.signed_at,
-        })
-        .then(() => {});
-      void supabase.from("attendance").upsert(newAttendance).then(() => {});
+      await Promise.all([
+        supabase.from("accounts").upsert(newUser),
+        supabase.from("parental_consents").upsert(newConsent),
+        supabase.from("attendance").upsert(newAttendance),
+      ]);
     }
 
     return { ok: true, user: newUser, consent: newConsent };
@@ -867,19 +709,27 @@ export const dbStore = {
     return changed;
   },
 
-  registerMentor(input: {
+  async registerMentor(input: {
     fullName: string;
     email: string;
     department: string;
     inviteCode: string;
     password: string;
     acceptedEthics: boolean;
-  }): { ok: true; user: UserAccount } | { ok: false; error: string } {
+  }): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }> {
     if (!input.acceptedEthics) {
       return {
         ok: false,
-        error: "Mentor Çocuk Güvenliği ve Hint-First Etik Sözleşmesini onaylamalısınız.",
+        error:
+          "Mentor Çocuk Güvenliği ve Hint-First Etik Sözleşmesini onaylamalısınız.",
       };
+    }
+
+    // Sync latest single-use invites & accounts from Supabase before validating
+    try {
+      await this.refreshFromCloud();
+    } catch {
+      // Fallback to cache
     }
 
     const cleanCode = input.inviteCode.trim().toUpperCase();
@@ -915,7 +765,8 @@ export const dbStore = {
     if (cleanName.length < 3 || !cleanEmail.includes("@") || !cleanDept) {
       return {
         ok: false,
-        error: "Ad Soyad, geçerli üniversite e-postası ve bölüm bilgisi zorunludur.",
+        error:
+          "Ad Soyad, geçerli üniversite e-postası ve bölüm bilgisi zorunludur.",
       };
     }
     if (input.password.trim().length < 6) {
@@ -948,7 +799,6 @@ export const dbStore = {
       created_at: now,
     };
 
-    // Consume single-use invite code permanently
     const mentor_invites = state.mentor_invites.map((inv) =>
       inv.code === matchedInvite.code
         ? {
@@ -980,16 +830,17 @@ export const dbStore = {
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      void supabase.from("accounts").upsert(newMentor).then(() => {});
-      void supabase
-        .from("mentor_invites")
-        .update({
-          status: "used",
-          used_by: newMentor.display_name,
-          used_at: now,
-        })
-        .eq("code", matchedInvite.code)
-        .then(() => {});
+      await Promise.all([
+        supabase.from("accounts").upsert(newMentor),
+        supabase
+          .from("mentor_invites")
+          .update({
+            status: "used",
+            used_by: newMentor.display_name,
+            used_at: now,
+          })
+          .eq("code", matchedInvite.code),
+      ]);
     }
 
     return { ok: true, user: newMentor };
@@ -1344,23 +1195,7 @@ export const dbStore = {
     if (supabase) {
       void supabase
         .from("questions")
-        .upsert({
-          id: created.id,
-          owner_id: created.owner_id,
-          student_code: created.student_code,
-          grade: created.grade,
-          topic: created.topic,
-          difficulty: created.difficulty,
-          stuck_category: created.stuck_category,
-          delivery_mode: created.delivery_mode,
-          title: created.title,
-          stuck_point: created.stuck_point,
-          image_data: created.image_data,
-          status: created.status,
-          assigned_tutor: created.assigned_tutor,
-          session_link: created.session_link,
-          created_at: created.created_at,
-        })
+        .upsert(created)
         .then(() => {
           void pullAllFromSupabase().catch(() => {});
         });
@@ -1523,10 +1358,10 @@ export const dbStore = {
     return created;
   },
 
-  // ================= SURVEY =================
+  // ================= SURVEY (SUPABASE-SYNCED) =================
   listSurveyTopics(): SurveyTopic[] {
     return [...readState().survey_topics].sort(
-      (a, b) => b.difficulty_votes - a.difficulty_votes
+      (a, b) => b.difficulty_votes - a.difficulty_votes || a.priority_rank - b.priority_rank
     );
   },
 
@@ -1535,18 +1370,51 @@ export const dbStore = {
     votesByKey: Record<string, number>
   ): SurveyTopic[] {
     const state = readState();
-    const safeTotal = Math.max(1, totalRespondents);
+    const safeTotal = Math.max(0, totalRespondents);
     const updated = state.survey_topics
       .map((item) => ({
         ...item,
         total_respondents: safeTotal,
         difficulty_votes: Math.max(
           0,
-          Math.min(
-            safeTotal,
-            Number(votesByKey[item.topic_key] ?? item.difficulty_votes)
-          )
+          safeTotal > 0
+            ? Math.min(
+                safeTotal,
+                Number(votesByKey[item.topic_key] ?? item.difficulty_votes)
+              )
+            : Number(votesByKey[item.topic_key] ?? 0)
         ),
+      }))
+      .sort((a, b) => b.difficulty_votes - a.difficulty_votes)
+      .map((item, idx) => ({
+        ...item,
+        priority_rank: idx + 1,
+        is_pilot_focus: idx < 3 ? 1 : 0,
+      }));
+
+    writeState({ ...state, survey_topics: updated });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("survey_topics")
+        .upsert(updated, { onConflict: "topic_key" })
+        .then(() => {});
+    }
+
+    return updated;
+  },
+
+  submitTopicSurveyVote(selectedTopicKeys: string[]): SurveyTopic[] {
+    const state = readState();
+    const chosen = new Set(selectedTopicKeys);
+    const nextTotal = (state.survey_topics[0]?.total_respondents ?? 0) + 1;
+    const updated = state.survey_topics
+      .map((item) => ({
+        ...item,
+        total_respondents: nextTotal,
+        difficulty_votes:
+          item.difficulty_votes + (chosen.has(item.topic_key) ? 1 : 0),
       }))
       .sort((a, b) => b.difficulty_votes - a.difficulty_votes)
       .map((item, idx) => ({
@@ -1620,10 +1488,7 @@ export const dbStore = {
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      void supabase
-        .from("parental_consents")
-        .upsert(created)
-        .then(() => {});
+      void supabase.from("parental_consents").upsert(created).then(() => {});
       if (!hasAttendance) {
         void supabase
           .from("attendance")
@@ -1678,10 +1543,7 @@ export const dbStore = {
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      void supabase
-        .from("assessments")
-        .upsert(created)
-        .then(() => {});
+      void supabase.from("assessments").upsert(created).then(() => {});
     }
 
     return created;
@@ -1744,10 +1606,7 @@ export const dbStore = {
 
     const supabase = getSupabaseClient();
     if (supabase) {
-      void supabase
-        .from("satisfaction")
-        .upsert(created)
-        .then(() => {});
+      void supabase.from("satisfaction").upsert(created).then(() => {});
     }
 
     return created;
