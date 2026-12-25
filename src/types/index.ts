@@ -56,6 +56,16 @@ export interface UserNotification {
   created_at: string;
 }
 
+export interface MentorInviteRecord {
+  code: string; // Single-use code e.g. KOPRU-MNT-8K4P
+  created_by: string;
+  note: string;
+  status: "active" | "used" | "revoked";
+  used_by: string | null;
+  created_at: string;
+  used_at: string | null;
+}
+
 export interface AsyncHintCard {
   hint1: string;
   hint2: string;
@@ -168,6 +178,7 @@ export interface DatabaseState {
   accounts: UserAccount[];
   live_sessions: LiveSessionRecord[];
   notifications: UserNotification[];
+  mentor_invites: MentorInviteRecord[];
   questions: QuestionItem[];
   question_boards: Record<string, QuestionBoardRecord>;
   wallet_transactions: WalletTransaction[];

@@ -1,24 +1,31 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Kanban, Layers, Wallet } from "lucide-react";
+import { Kanban, KeyRound, Layers, Wallet } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
 import { MatchingBoard } from "@/components/MatchingBoard";
+import { MentorInviteManager } from "@/components/MentorInviteManager";
 import { RewardWallet } from "@/components/RewardWallet";
 import { RouteGuard } from "@/components/RouteGuard";
 import { t } from "@/lib/i18n";
 import { dbStore, subscribeDatabase } from "@/lib/store";
-import type { QuestionItem, WalletTransaction } from "@/types";
+import type {
+  MentorInviteRecord,
+  QuestionItem,
+  WalletTransaction,
+} from "@/types";
 
 function TutorHubContent() {
   const { lang, currentUser } = useAppContext();
-  const [tab, setTab] = useState<"both" | "wallet" | "board">("both");
+  const [tab, setTab] = useState<"both" | "board" | "invites" | "wallet">("both");
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [invites, setInvites] = useState<MentorInviteRecord[]>([]);
 
   const loadData = () => {
     setQuestions(dbStore.listQuestions());
     setTransactions(dbStore.listWalletTransactions());
+    setInvites(dbStore.listMentorInvites());
   };
 
   useEffect(() => {
@@ -49,14 +56,15 @@ function TutorHubContent() {
           </p>
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
           {[
             { id: "both" as const, icon: Layers, label: t(lang, "Tümü", "Combined") },
-            { id: "board" as const, icon: Kanban, label: t(lang, "Soru Panosu", "Board Only") },
+            { id: "board" as const, icon: Kanban, label: t(lang, "Soru Panosu", "Board") },
+            { id: "invites" as const, icon: KeyRound, label: t(lang, "Mentor Davet", "Invites") },
             {
               id: "wallet" as const,
               icon: Wallet,
-              label: t(lang, "Gönüllülük & Cüzdan", "Wallet Model"),
+              label: t(lang, "Gönüllülük & Cüzdan", "Wallet"),
             },
           ].map((item) => {
             const Icon = item.icon;
@@ -82,6 +90,9 @@ function TutorHubContent() {
       <div className="space-y-6">
         {(tab === "both" || tab === "board") && (
           <MatchingBoard questions={questions} onUpdated={loadData} />
+        )}
+        {(tab === "both" || tab === "invites") && (
+          <MentorInviteManager invites={invites} onUpdated={loadData} />
         )}
         {(tab === "both" || tab === "wallet") && (
           <RewardWallet transactions={transactions} />

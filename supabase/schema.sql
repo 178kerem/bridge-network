@@ -157,6 +157,17 @@ create table if not exists public.survey_topics (
   is_pilot_focus integer not null default 0
 );
 
+-- 9. Single-Use Mentor Invite Codes (Mentor-Only Generation)
+create table if not exists public.mentor_invites (
+  code text primary key,
+  created_by text not null,
+  note text not null default '',
+  status text not null default 'active',
+  used_by text,
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+
 -- ============================================================================
 -- Open Pilot RLS Policies (No user login required for GLB300 pilot)
 -- ============================================================================
@@ -171,6 +182,7 @@ alter table public.survey_topics enable row level security;
 alter table public.accounts enable row level security;
 alter table public.live_sessions enable row level security;
 alter table public.notifications enable row level security;
+alter table public.mentor_invites enable row level security;
 
 drop policy if exists "pilot_public_all" on public.questions;
 drop policy if exists "pilot_public_all" on public.question_boards;
@@ -183,6 +195,7 @@ drop policy if exists "pilot_public_all" on public.survey_topics;
 drop policy if exists "pilot_public_all" on public.accounts;
 drop policy if exists "pilot_public_all" on public.live_sessions;
 drop policy if exists "pilot_public_all" on public.notifications;
+drop policy if exists "pilot_public_all" on public.mentor_invites;
 
 create policy "pilot_public_all" on public.questions for all using (true) with check (true);
 create policy "pilot_public_all" on public.question_boards for all using (true) with check (true);
@@ -195,6 +208,7 @@ create policy "pilot_public_all" on public.survey_topics for all using (true) wi
 create policy "pilot_public_all" on public.accounts for all using (true) with check (true);
 create policy "pilot_public_all" on public.live_sessions for all using (true) with check (true);
 create policy "pilot_public_all" on public.notifications for all using (true) with check (true);
+create policy "pilot_public_all" on public.mentor_invites for all using (true) with check (true);
 
 -- Enable Realtime replication for live multi-device updates
 do $$
@@ -250,5 +264,10 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.notifications;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.mentor_invites;
 exception when duplicate_object then null;
 end $$;

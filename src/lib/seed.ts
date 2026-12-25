@@ -3,6 +3,7 @@ import type {
   AttendanceRecord,
   DatabaseState,
   LiveSessionRecord,
+  MentorInviteRecord,
   ParentalConsent,
   QuestionItem,
   SatisfactionResponse,
@@ -940,12 +941,25 @@ const SEED_NOTIFICATIONS: UserNotification[] = [
   },
 ];
 
+const SEED_MENTOR_INVITES: MentorInviteRecord[] = [
+  {
+    code: "KOPRU-MNT-2026",
+    created_by: "Kerem Anıl Kol",
+    note: "Pilot Dönemi Başlangıç Daveti (Tek Kullanımlık)",
+    status: "active",
+    used_by: null,
+    created_at: "2026-12-25T15:00:00Z",
+    used_at: null,
+  },
+];
+
 export function createInitialDatabase(): DatabaseState {
   return {
     version: 5,
     accounts: SEED_ACCOUNTS,
     live_sessions: SEED_LIVE_SESSIONS,
     notifications: SEED_NOTIFICATIONS,
+    mentor_invites: SEED_MENTOR_INVITES,
     questions: SEED_QUESTIONS,
     question_boards: {},
     wallet_transactions: SEED_WALLET_TRANSACTIONS,

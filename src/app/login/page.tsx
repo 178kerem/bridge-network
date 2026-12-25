@@ -24,7 +24,6 @@ import {
   X,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
-import { MENTOR_INVITE_CODE } from "@/lib/authCrypto";
 import {
   clearEmailJsRuntimeConfig,
   getEmailJsConfig,
@@ -102,7 +101,9 @@ function LoginContent() {
   const [mentorName, setMentorName] = useState("");
   const [mentorEmail, setMentorEmail] = useState("");
   const [mentorDept, setMentorDept] = useState("Bilgisayar Mühendisliği");
-  const [mentorInvite, setMentorInvite] = useState("");
+  const [mentorInvite, setMentorInvite] = useState(
+    (searchParams.get("invite") ?? "").trim().toUpperCase()
+  );
   const [mentorPassword, setMentorPassword] = useState("");
   const [mentorEthics, setMentorEthics] = useState(false);
   const [mentorError, setMentorError] = useState("");
@@ -1065,16 +1066,13 @@ function LoginContent() {
               <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-3.5 text-xs text-indigo-950">
                 <p className="font-extrabold">
                   {tr
-                    ? "Üniversiteli Gönüllü Mentor Başvurusu"
-                    : "University Volunteer Mentor Registration"}
+                    ? "Üniversiteli Gönüllü Mentor Kaydı (Tek Kullanımlık Davet Kodu Zorunlu)"
+                    : "University Volunteer Mentor Registration (Single-Use Invite Required)"}
                 </p>
                 <p className="mt-0.5 leading-relaxed">
                   {tr
-                    ? "Mentor hesapları yalnızca ekip davet kodu ile açılır ve Canlı Ders Başlatma, Soru Eşleştirme ve Analitik yetkilerine sahip olur."
-                    : "Mentor accounts require the team invite code and grant Live Lesson Hosting, Matching Board, and Analytics permissions."}
-                </p>
-                <p className="mt-1.5 font-mono text-[11px] font-bold text-indigo-800">
-                  Pilot Davet Kodu: {MENTOR_INVITE_CODE}
+                    ? "Güvenlik gereği mentor davet kodları bu ekranda paylaşılmaz. Mevcut bir ekip mentorunun /tutor panelinden sizin için ürettiği tek kullanımlık kodu girerek katılabilirsiniz."
+                    : "For security, invite codes are never shown publicly. Enter the single-use code generated for you by an existing mentor inside /tutor."}
                 </p>
               </div>
 
@@ -1130,7 +1128,7 @@ function LoginContent() {
                       required
                       value={mentorInvite}
                       onChange={(e) => setMentorInvite(e.target.value)}
-                      placeholder={MENTOR_INVITE_CODE}
+                      placeholder="KOPRU-MNT-XXXXXX"
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs font-bold uppercase text-slate-900"
                     />
                   </div>

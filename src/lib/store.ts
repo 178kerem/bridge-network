@@ -8,6 +8,7 @@ import type {
   DeliveryMode,
   DifficultyLevel,
   LiveSessionRecord,
+  MentorInviteRecord,
   ParentalConsent,
   QuestionBoardRecord,
   QuestionItem,
@@ -23,9 +24,9 @@ import type {
 import type { BoardSnapshot, LiveChatMessage } from "./liveSync";
 import {
   createGuardianProofHash,
+  generateMentorInviteCode,
   generateSixDigitOtp,
   hashSecret,
-  MENTOR_INVITE_CODE,
 } from "./authCrypto";
 import { verifyGuardianOtpChallenge } from "./guardianEmail";
 import {
@@ -117,6 +118,11 @@ function readState(): DatabaseState {
         notifications: Array.isArray(parsed.notifications)
           ? parsed.notifications
           : fallback.notifications,
+        mentor_invites:
+          Array.isArray(parsed.mentor_invites) &&
+          parsed.mentor_invites.length > 0
+            ? parsed.mentor_invites
+            : fallback.mentor_invites,
         attendance: resolvedAttendance,
         satisfaction: resolvedSatisfaction,
         questions: (parsed.questions ?? []).map((q) => ({
@@ -149,6 +155,10 @@ function readState(): DatabaseState {
       notifications: Array.isArray(parsed.notifications)
         ? parsed.notifications
         : fallback.notifications,
+      mentor_invites:
+        Array.isArray(parsed.mentor_invites) && parsed.mentor_invites.length > 0
+          ? parsed.mentor_invites
+          : fallback.mentor_invites,
       attendance: resolvedAttendance,
       satisfaction: resolvedSatisfaction,
       questions: (parsed.questions ?? []).map((q) => ({
@@ -289,6 +299,7 @@ async function pullAllFromSupabase(): Promise<void> {
     accRes,
     liveRes,
     notifRes,
+    inviteRes,
   ] = await Promise.all([
     supabase.from("questions").select("*").order("id", { ascending: false }),
     supabase.from("question_boards").select("*"),
@@ -317,6 +328,10 @@ async function pullAllFromSupabase(): Promise<void> {
       .order("started_at", { ascending: false }),
     supabase
       .from("notifications")
+      .select("*")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("mentor_invites")
       .select("*")
       .order("created_at", { ascending: false }),
   ]);
@@ -356,6 +371,9 @@ async function pullAllFromSupabase(): Promise<void> {
     if (!notifRes.error) {
       await supabase.from("notifications").upsert(initial.notifications);
     }
+    if (!inviteRes.error) {
+      await supabase.from("mentor_invites").upsert(initial.mentor_invites);
+    }
     writeState(initial);
     return;
   }
@@ -386,6 +404,16 @@ async function pullAllFromSupabase(): Promise<void> {
     }
   }
 
+  let resolvedInvites = localSnapshot.mentor_invites;
+  if (!inviteRes.error) {
+    if ((inviteRes.data?.length ?? 0) === 0) {
+      await supabase.from("mentor_invites").upsert(initial.mentor_invites);
+      resolvedInvites = initial.mentor_invites;
+    } else {
+      resolvedInvites = (inviteRes.data ?? []) as MentorInviteRecord[];
+    }
+  }
+
   const boardsMap: Record<string, QuestionBoardRecord> = {};
   (bRes.data ?? []).forEach((row) => {
     const r = row as QuestionBoardRecord;
@@ -397,6 +425,7 @@ async function pullAllFromSupabase(): Promise<void> {
     accounts: resolvedAccounts,
     live_sessions: resolvedLiveSessions,
     notifications: resolvedNotifications,
+    mentor_invites: resolvedInvites,
     questions: (qRes.data ?? []) as QuestionItem[],
     question_boards: boardsMap,
     wallet_transactions: (wRes.data ?? []) as WalletTransaction[],
@@ -770,6 +799,72 @@ export const dbStore = {
     return { ok: true, user: newUser, consent: newConsent };
   },
 
+  // ================= SINGLE-USE MENTOR INVITES (MENTOR-ONLY) =================
+  listMentorInvites(): MentorInviteRecord[] {
+    return [...readState().mentor_invites].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    );
+  },
+
+  createMentorInvite(
+    tutor: UserAccount,
+    note = ""
+  ): { ok: true; invite: MentorInviteRecord } | { ok: false; error: string } {
+    if (tutor.role !== "tutor") {
+      return {
+        ok: false,
+        error: "Yalnızca doğrulanmış üniversiteli mentorlar davet kodu üretebilir.",
+      };
+    }
+    const state = readState();
+    let code = generateMentorInviteCode();
+    while (state.mentor_invites.some((i) => i.code === code)) {
+      code = generateMentorInviteCode();
+    }
+    const invite: MentorInviteRecord = {
+      code,
+      created_by: tutor.display_name,
+      note: note.trim() || "Yeni Gönüllü Mentor Daveti",
+      status: "active",
+      used_by: null,
+      created_at: new Date().toISOString(),
+      used_at: null,
+    };
+    writeState({
+      ...state,
+      mentor_invites: [invite, ...state.mentor_invites],
+    });
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase.from("mentor_invites").upsert(invite).then(() => {});
+    }
+    return { ok: true, invite };
+  },
+
+  revokeMentorInvite(code: string, tutor: UserAccount): boolean {
+    if (tutor.role !== "tutor") return false;
+    const state = readState();
+    const clean = code.trim().toUpperCase();
+    let changed = false;
+    const mentor_invites = state.mentor_invites.map((inv) => {
+      if (inv.code !== clean || inv.status !== "active") return inv;
+      changed = true;
+      return { ...inv, status: "revoked" as const };
+    });
+    if (changed) {
+      writeState({ ...state, mentor_invites });
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        void supabase
+          .from("mentor_invites")
+          .update({ status: "revoked" })
+          .eq("code", clean)
+          .then(() => {});
+      }
+    }
+    return changed;
+  },
+
   registerMentor(input: {
     fullName: string;
     email: string;
@@ -784,12 +879,34 @@ export const dbStore = {
         error: "Mentor Çocuk Güvenliği ve Hint-First Etik Sözleşmesini onaylamalısınız.",
       };
     }
-    if (input.inviteCode.trim().toUpperCase() !== MENTOR_INVITE_CODE) {
+
+    const cleanCode = input.inviteCode.trim().toUpperCase();
+    const state = readState();
+    const matchedInvite = state.mentor_invites.find(
+      (i) => i.code.toUpperCase() === cleanCode
+    );
+
+    if (!matchedInvite) {
       return {
         ok: false,
-        error: `Geçersiz Mentor Davet Kodu. Pilot ekip davet kodu gereklidir (${MENTOR_INVITE_CODE}).`,
+        error:
+          "Geçersiz Mentor Davet Kodu. Mentor hesabı yalnızca mevcut bir mentorun ürettiği tek kullanımlık davet koduyla açılabilir.",
       };
     }
+    if (matchedInvite.status === "used") {
+      return {
+        ok: false,
+        error:
+          "Bu davet kodu daha önce kullanılmış (tek kullanımlıktır). Lütfen ekip mentorundan yeni bir davet kodu isteyin.",
+      };
+    }
+    if (matchedInvite.status === "revoked") {
+      return {
+        ok: false,
+        error: "Bu davet kodu iptal edilmiş. Lütfen yeni bir davet kodu isteyin.",
+      };
+    }
+
     const cleanName = input.fullName.trim();
     const cleanEmail = input.email.trim().toLowerCase();
     const cleanDept = input.department.trim();
@@ -806,7 +923,6 @@ export const dbStore = {
       };
     }
 
-    const state = readState();
     if (
       state.accounts.some((a) => a.identifier.toLowerCase() === cleanEmail)
     ) {
@@ -816,6 +932,7 @@ export const dbStore = {
       };
     }
 
+    const now = new Date().toISOString();
     const slug = cleanEmail.split("@")[0].replace(/[^a-z0-9]/g, "");
     const newMentor: UserAccount = {
       id: `tutor-${slug}-${Date.now().toString(36).slice(-3)}`,
@@ -826,19 +943,51 @@ export const dbStore = {
       department: cleanDept,
       completed_sheets: [],
       streak_days: 1,
-      created_at: new Date().toISOString(),
+      created_at: now,
     };
 
-    const nextState: DatabaseState = {
+    // Consume single-use invite code permanently
+    const mentor_invites = state.mentor_invites.map((inv) =>
+      inv.code === matchedInvite.code
+        ? {
+            ...inv,
+            status: "used" as const,
+            used_by: newMentor.display_name,
+            used_at: now,
+          }
+        : inv
+    );
+
+    let nextState: DatabaseState = {
       ...state,
       accounts: [...state.accounts, newMentor],
+      mentor_invites,
     };
+
+    nextState = pushNotificationToState(nextState, {
+      recipient_id: "ALL_TUTORS",
+      title_tr: `Yeni Mentor Katıldı: ${newMentor.display_name}`,
+      title_en: `New Mentor Joined: ${newMentor.display_name}`,
+      body_tr: `${newMentor.display_name} (${newMentor.department}), ${matchedInvite.code} tek kullanımlık davet koduyla ekibe katıldı.`,
+      body_en: `${newMentor.display_name} (${newMentor.department}) joined using invite code ${matchedInvite.code}.`,
+      href: "/tutor",
+    }).nextState;
+
     writeState(nextState);
     this.setCurrentUserId(newMentor.id);
 
     const supabase = getSupabaseClient();
     if (supabase) {
       void supabase.from("accounts").upsert(newMentor).then(() => {});
+      void supabase
+        .from("mentor_invites")
+        .update({
+          status: "used",
+          used_by: newMentor.display_name,
+          used_at: now,
+        })
+        .eq("code", matchedInvite.code)
+        .then(() => {});
     }
 
     return { ok: true, user: newMentor };

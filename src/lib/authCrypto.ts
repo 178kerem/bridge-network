@@ -32,4 +32,19 @@ export function createGuardianProofHash(contactSeed: string, otp: string): strin
   return `VERIFIED-${digest.slice(3, 7).toUpperCase()} (PII Gizli)`;
 }
 
-export const MENTOR_INVITE_CODE = "KOPRU-MENTOR-2026";
+export function generateMentorInviteCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Excludes confusing O/0/I/1
+  let suffix = "";
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < 6; i++) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+  } else {
+    for (let i = 0; i < 6; i++) {
+      suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+  }
+  return `KOPRU-MNT-${suffix}`;
+}
