@@ -7,30 +7,19 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
-  ExternalLink,
   GraduationCap,
-  KeyRound,
   Loader2,
   Lock,
   LogIn,
-  Mail,
   MailCheck,
   Send,
-  Settings2,
   ShieldCheck,
   Sparkles,
   UserCheck,
   UserPlus,
-  X,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
-import {
-  clearEmailJsRuntimeConfig,
-  getEmailJsConfig,
-  saveEmailJsRuntimeConfig,
-  sendGuardianOtpEmail,
-  type EmailJsConfig,
-} from "@/lib/guardianEmail";
+import { sendGuardianOtpEmail } from "@/lib/guardianEmail";
 import { dbStore } from "@/lib/store";
 import type { ParentalConsent, UserAccount } from "@/types";
 
@@ -56,23 +45,6 @@ function LoginContent() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
-
-  // EmailJS real mail provider state
-  const [emailCfg, setEmailCfg] = useState<EmailJsConfig>({
-    serviceId: "",
-    templateId: "",
-    publicKey: "",
-    source: "none",
-  });
-  const [emailModalOpen, setEmailModalOpen] = useState(false);
-  const [ejServiceId, setEjServiceId] = useState("");
-  const [ejTemplateId, setEjTemplateId] = useState("");
-  const [ejPublicKey, setEjPublicKey] = useState("");
-  const [testEmailTarget, setTestEmailTarget] = useState("");
-  const [testEmailStatus, setTestEmailStatus] = useState<{
-    type: "idle" | "sending" | "ok" | "error";
-    msg: string;
-  }>({ type: "idle", msg: "" });
 
   // Student registration (Real Email 2-Step Parental Consent — Zero Simulation!)
   const [stuGrade, setStuGrade] = useState("12. Sınıf / YKS");
@@ -109,87 +81,12 @@ function LoginContent() {
   const [mentorError, setMentorError] = useState("");
 
   useEffect(() => {
-    const cfg = getEmailJsConfig();
-    setEmailCfg(cfg);
-    setEjServiceId(cfg.serviceId);
-    setEjTemplateId(cfg.templateId);
-    setEjPublicKey(cfg.publicKey);
-  }, []);
-
-  useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = setInterval(() => {
       setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
-
-  const openEmailSettingsModal = () => {
-    const cfg = getEmailJsConfig();
-    setEjServiceId(cfg.serviceId);
-    setEjTemplateId(cfg.templateId);
-    setEjPublicKey(cfg.publicKey);
-    setTestEmailStatus({ type: "idle", msg: "" });
-    setEmailModalOpen(true);
-  };
-
-  const handleSaveEmailConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ejServiceId.trim() || !ejTemplateId.trim() || !ejPublicKey.trim()) {
-      setTestEmailStatus({
-        type: "error",
-        msg: "Service ID, Template ID ve Public Key alanlarının tamamını girin.",
-      });
-      return;
-    }
-    saveEmailJsRuntimeConfig(ejServiceId, ejTemplateId, ejPublicKey);
-    const updated = getEmailJsConfig();
-    setEmailCfg(updated);
-    setStuError("");
-    setTestEmailStatus({
-      type: "ok",
-      msg: "EmailJS ayarları kaydedildi! Şimdi aşağıdan test e-postası göndererek doğrulayabilirsiniz.",
-    });
-  };
-
-  const handleDisconnectEmailConfig = () => {
-    clearEmailJsRuntimeConfig();
-    const updated = getEmailJsConfig();
-    setEmailCfg(updated);
-    setEjServiceId(updated.serviceId);
-    setEjTemplateId(updated.templateId);
-    setEjPublicKey(updated.publicKey);
-    setTestEmailStatus({ type: "idle", msg: "" });
-  };
-
-  const handleSendTestEmail = async () => {
-    if (!ejServiceId.trim() || !ejTemplateId.trim() || !ejPublicKey.trim()) {
-      setTestEmailStatus({
-        type: "error",
-        msg: "Önce Service ID, Template ID ve Public Key girip kaydedin.",
-      });
-      return;
-    }
-    saveEmailJsRuntimeConfig(ejServiceId, ejTemplateId, ejPublicKey);
-    setEmailCfg(getEmailJsConfig());
-
-    setTestEmailStatus({
-      type: "sending",
-      msg: "Gerçek test e-postası gönderiliyor...",
-    });
-    const res = await sendGuardianOtpEmail({
-      guardianEmail: testEmailTarget,
-      grade: "12. Sınıf / YKS (Test)",
-    });
-    if (!res.ok) {
-      setTestEmailStatus({ type: "error", msg: res.error });
-      return;
-    }
-    setTestEmailStatus({
-      type: "ok",
-      msg: `✅ Gerçek 6 haneli doğrulama kodu ${res.maskedEmail} adresine başarıyla gönderildi! Gelen kutunuzu (veya Spam klasörünü) kontrol edin.`,
-    });
-  };
 
   const redirectAfterAuth = (user: UserAccount) => {
     const nextPath = searchParams.get("next");
@@ -233,15 +130,6 @@ function LoginContent() {
       setStuError(tr ? "Şifreler eşleşmiyor." : "Passwords do not match.");
       return;
     }
-    if (emailCfg.source === "none") {
-      setStuError(
-        tr
-          ? "Gerçek e-posta servisi (EmailJS) henüz bağlanmadı. Aşağıdaki 'E-posta Servisini Bağla' butonuna tıklayıp 1 dakikada bağlayın."
-          : "Real email service (EmailJS) is not connected yet. Click 'Connect Email Service' below."
-      );
-      openEmailSettingsModal();
-      return;
-    }
 
     setSendingOtp(true);
     const res = await sendGuardianOtpEmail({
@@ -252,9 +140,6 @@ function LoginContent() {
 
     if (!res.ok) {
       setStuError(res.error);
-      if (res.code === "not_configured") {
-        openEmailSettingsModal();
-      }
       return;
     }
 
@@ -751,67 +636,10 @@ function LoginContent() {
                   </button>
                 </div>
               ) : (
-                <>
-                  {/* Email Service Status Bar */}
-                  <div
-                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3.5 text-xs ${
-                      emailCfg.source !== "none"
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-950"
-                        : "border-amber-300 bg-amber-50 text-amber-950"
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      {emailCfg.source !== "none" ? (
-                        <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-                      ) : (
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-                      )}
-                      <div>
-                        <p className="font-extrabold">
-                          {emailCfg.source !== "none"
-                            ? tr
-                              ? "Gerçek E-posta Gönderimi Aktif (EmailJS)"
-                              : "Real Email Delivery Active (EmailJS)"
-                            : tr
-                            ? "Gerçek E-posta Servisi Bağlı Değil (Kurulum Gerekli)"
-                            : "Real Email Service Not Connected Yet"}
-                        </p>
-                        <p className="mt-0.5 text-[11px] opacity-90">
-                          {emailCfg.source !== "none"
-                            ? tr
-                              ? "6 haneli onay kodu ekranda GÖSTERİLMEZ; doğrudan velinin gerçek e-posta kutusuna gider."
-                              : "The 6-digit OTP is NEVER displayed on screen; it goes directly to the guardian's inbox."
-                            : tr
-                            ? "Kodun velinin gerçek mail kutusuna düşmesi için ücretsiz EmailJS hesabınızı 1 dakikada bağlayın."
-                            : "Connect your free EmailJS account in 1 minute so verification codes arrive in real inboxes."}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={openEmailSettingsModal}
-                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
-                        emailCfg.source !== "none"
-                          ? "border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
-                          : "bg-slate-900 text-white hover:bg-slate-800"
-                      }`}
-                    >
-                      <Settings2 className="h-3.5 w-3.5" />
-                      {emailCfg.source !== "none"
-                        ? tr
-                          ? "Mail Ayarı"
-                          : "Mail Config"
-                        : tr
-                        ? "E-posta Servisini Bağla"
-                        : "Connect Email"}
-                    </button>
-                  </div>
-
-                  <form
-                    onSubmit={handleRegisterStudent}
-                    className="mt-5 space-y-4"
-                  >
+                <form
+                  onSubmit={handleRegisterStudent}
+                  className="space-y-4"
+                >
                     {/* Step 1: Send Real Email OTP */}
                     <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                       <p className="mb-3 text-xs font-extrabold uppercase tracking-wider text-slate-700">
@@ -1055,7 +883,6 @@ function LoginContent() {
                         : "Locked: Real Guardian Email OTP + 3 Safety Pledges Required"}
                     </button>
                   </form>
-                </>
               )}
             </div>
           )}
@@ -1181,175 +1008,6 @@ function LoginContent() {
           )}
         </div>
       </div>
-
-      {/* ================= EMAILJS REAL EMAIL DELIVERY SETUP MODAL ================= */}
-      {emailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Mail className="h-4 w-4 text-teal-700" />
-                <h2 className="text-sm font-extrabold text-slate-900">
-                  {tr
-                    ? "Gerçek E-posta Gönderimi Kurulumu (EmailJS — Ücretsiz)"
-                    : "Real Email Delivery Setup (EmailJS — Free)"}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEmailModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* 3-Step Quick Guide */}
-            <div className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/60 p-3.5 text-[11px] leading-relaxed text-teal-950">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold">
-                  1 Dakikalık Ücretsiz Kurulum (Ayda 200 Gerçek Mail):
-                </span>
-                <a
-                  href="https://dashboard.emailjs.com/sign-up"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-bold text-teal-800 underline"
-                >
-                  emailjs.com
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-              <ol className="list-decimal space-y-1 pl-4">
-                <li>
-                  <strong>Email Services → Add New Service → Gmail</strong> seçip
-                  hesabınızı bağlayın ve <code>Service ID</code> kodunu kopyalayın.
-                </li>
-                <li>
-                  <strong>Email Templates → Create New Template</strong> açın:
-                  <br />• <strong>To Email</strong> alanına:{" "}
-                  <code className="rounded bg-white px-1 font-bold">
-                    {"{{to_email}}"}
-                  </code>
-                  <br />• <strong>Subject</strong>:{" "}
-                  <code className="rounded bg-white px-1">
-                    Köprü Ağı — Veli Onay Kodunuz: {"{{otp_code}}"}
-                  </code>
-                  <br />• <strong>Content</strong>:{" "}
-                  <code className="rounded bg-white px-1">{"{{message}}"}</code>
-                  <br />
-                  Kaydedip <code>Template ID</code> kodunu alın.
-                </li>
-                <li>
-                  <strong>Account → General → Public Key</strong> değerini alıp
-                  aşağıya yapıştırın (veya tüm kullanıcılar için GitHub Secrets&apos;a
-                  ekleyin).
-                </li>
-              </ol>
-            </div>
-
-            <form onSubmit={handleSaveEmailConfig} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  EmailJS Service ID
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={ejServiceId}
-                  onChange={(e) => setEjServiceId(e.target.value)}
-                  placeholder="service_xxxxxxx"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  EmailJS Template ID
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={ejTemplateId}
-                  onChange={(e) => setEjTemplateId(e.target.value)}
-                  placeholder="template_xxxxxxx"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">
-                  EmailJS Public Key
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={ejPublicKey}
-                  onChange={(e) => setEjPublicKey(e.target.value)}
-                  placeholder="xxxxxxxxxxxxxxx"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800"
-                >
-                  {tr ? "Ayarları Kaydet" : "Save Config"}
-                </button>
-                {emailCfg.source === "runtime" && (
-                  <button
-                    type="button"
-                    onClick={handleDisconnectEmailConfig}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    {tr ? "Temizle" : "Clear"}
-                  </button>
-                )}
-              </div>
-            </form>
-
-            {/* Live Real Email Test Box */}
-            <div className="space-y-2 border-t border-slate-100 pt-3">
-              <label className="block text-xs font-bold text-slate-800">
-                {tr
-                  ? "Canlı Test: Kendi E-postana Gerçek Kod Gönder"
-                  : "Live Test: Send Real Code to Your Inbox"}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="email"
-                  value={testEmailTarget}
-                  onChange={(e) => setTestEmailTarget(e.target.value)}
-                  placeholder="kendi-mailin@gmail.com"
-                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSendTestEmail}
-                  disabled={testEmailStatus.type === "sending"}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-amber-300" />
-                  {tr ? "Test Maili At" : "Send Test"}
-                </button>
-              </div>
-              {testEmailStatus.msg && (
-                <div
-                  className={`rounded-lg border px-3 py-2 text-[11px] font-semibold ${
-                    testEmailStatus.type === "ok"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                      : testEmailStatus.type === "error"
-                      ? "border-rose-200 bg-rose-50 text-rose-800"
-                      : "border-slate-200 bg-slate-50 text-slate-700"
-                  }`}
-                >
-                  {testEmailStatus.msg}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
