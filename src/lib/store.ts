@@ -27,6 +27,7 @@ import {
   hashSecret,
   MENTOR_INVITE_CODE,
 } from "./authCrypto";
+import { verifyGuardianOtpChallenge } from "./guardianEmail";
 import {
   createDefaultBoardForQuestion,
   createDefaultChatForQuestion,
@@ -605,7 +606,9 @@ export const dbStore = {
     password: string;
     contactSeed: string;
     enteredOtp: string;
-    expectedOtp: string;
+    expectedOtp?: string;
+    expectedOtpHash?: string;
+    expiresAt?: string;
     acceptedSafety: boolean;
     acceptedSmallGroup: boolean;
     acceptedPrivacy: boolean;
@@ -624,17 +627,36 @@ export const dbStore = {
       };
     }
 
-    if (!input.contactSeed.trim() || !input.expectedOtp.trim()) {
+    if (
+      !input.contactSeed.trim() ||
+      (!input.expectedOtpHash && !input.expectedOtp)
+    ) {
       return {
         ok: false,
         error:
-          "Önce 1. adımda velinize 6 haneli onay kodu oluşturmanız gerekir.",
+          "Önce 1. adımda veli e-posta adresine 6 haneli doğrulama kodu göndermeniz gerekir.",
       };
     }
 
-    if (
+    // Verify against real email OTP hash (preferred — plaintext OTP never stored in UI)
+    if (input.expectedOtpHash) {
+      const check = verifyGuardianOtpChallenge(
+        input.enteredOtp,
+        input.expectedOtpHash,
+        input.expiresAt ?? new Date(Date.now() + 60_000).toISOString()
+      );
+      if (!check.valid) {
+        return {
+          ok: false,
+          error:
+            check.reason === "expired"
+              ? "Doğrulama kodunun 10 dakikalık süresi doldu. Lütfen veli e-postasına yeni kod gönderin."
+              : "6 haneli Veli Onay Kodu hatalı! E-postaya gelen kodu doğru girmeden üyelik oluşturulamaz.",
+        };
+      }
+    } else if (
       !/^\d{6}$/.test(input.enteredOtp.trim()) ||
-      input.enteredOtp.trim() !== input.expectedOtp.trim()
+      input.enteredOtp.trim() !== (input.expectedOtp ?? "").trim()
     ) {
       return {
         ok: false,

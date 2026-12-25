@@ -1,26 +1,37 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
-  Check,
   CheckCircle2,
-  Copy,
+  ExternalLink,
   GraduationCap,
   KeyRound,
+  Loader2,
   Lock,
   LogIn,
   Mail,
+  MailCheck,
+  Send,
+  Settings2,
   ShieldCheck,
   Sparkles,
   UserCheck,
   UserPlus,
+  X,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
 import { MENTOR_INVITE_CODE } from "@/lib/authCrypto";
+import {
+  clearEmailJsRuntimeConfig,
+  getEmailJsConfig,
+  saveEmailJsRuntimeConfig,
+  sendGuardianOtpEmail,
+  type EmailJsConfig,
+} from "@/lib/guardianEmail";
 import { dbStore } from "@/lib/store";
 import type { ParentalConsent, UserAccount } from "@/types";
 
@@ -47,22 +58,41 @@ function LoginContent() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
 
-  // Student registration (Hard-Enforced 2-Step Parental Consent)
+  // EmailJS real mail provider state
+  const [emailCfg, setEmailCfg] = useState<EmailJsConfig>({
+    serviceId: "",
+    templateId: "",
+    publicKey: "",
+    source: "none",
+  });
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [ejServiceId, setEjServiceId] = useState("");
+  const [ejTemplateId, setEjTemplateId] = useState("");
+  const [ejPublicKey, setEjPublicKey] = useState("");
+  const [testEmailTarget, setTestEmailTarget] = useState("");
+  const [testEmailStatus, setTestEmailStatus] = useState<{
+    type: "idle" | "sending" | "ok" | "error";
+    msg: string;
+  }>({ type: "idle", msg: "" });
+
+  // Student registration (Real Email 2-Step Parental Consent — Zero Simulation!)
   const [stuGrade, setStuGrade] = useState("12. Sınıf / YKS");
   const [stuPassword, setStuPassword] = useState("");
   const [stuPasswordConfirm, setStuPasswordConfirm] = useState("");
-  const [guardianContact, setGuardianContact] = useState("");
-  const [otpRequested, setOtpRequested] = useState<{
-    otpCode: string;
-    maskedContact: string;
+  const [guardianEmail, setGuardianEmail] = useState("");
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpChallenge, setOtpChallenge] = useState<{
+    otpHash: string;
+    maskedEmail: string;
     expiresAt: string;
+    attemptsLeft: number;
   } | null>(null);
   const [enteredOtp, setEnteredOtp] = useState("");
   const [acceptedSafety, setAcceptedSafety] = useState(false);
   const [acceptedSmallGroup, setAcceptedSmallGroup] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [stuError, setStuError] = useState("");
-  const [copiedOtp, setCopiedOtp] = useState(false);
   const [createdStudent, setCreatedStudent] = useState<{
     user: UserAccount;
     consent: ParentalConsent;
@@ -76,6 +106,89 @@ function LoginContent() {
   const [mentorPassword, setMentorPassword] = useState("");
   const [mentorEthics, setMentorEthics] = useState(false);
   const [mentorError, setMentorError] = useState("");
+
+  useEffect(() => {
+    const cfg = getEmailJsConfig();
+    setEmailCfg(cfg);
+    setEjServiceId(cfg.serviceId);
+    setEjTemplateId(cfg.templateId);
+    setEjPublicKey(cfg.publicKey);
+  }, []);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  const openEmailSettingsModal = () => {
+    const cfg = getEmailJsConfig();
+    setEjServiceId(cfg.serviceId);
+    setEjTemplateId(cfg.templateId);
+    setEjPublicKey(cfg.publicKey);
+    setTestEmailStatus({ type: "idle", msg: "" });
+    setEmailModalOpen(true);
+  };
+
+  const handleSaveEmailConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ejServiceId.trim() || !ejTemplateId.trim() || !ejPublicKey.trim()) {
+      setTestEmailStatus({
+        type: "error",
+        msg: "Service ID, Template ID ve Public Key alanlarının tamamını girin.",
+      });
+      return;
+    }
+    saveEmailJsRuntimeConfig(ejServiceId, ejTemplateId, ejPublicKey);
+    const updated = getEmailJsConfig();
+    setEmailCfg(updated);
+    setStuError("");
+    setTestEmailStatus({
+      type: "ok",
+      msg: "EmailJS ayarları kaydedildi! Şimdi aşağıdan test e-postası göndererek doğrulayabilirsiniz.",
+    });
+  };
+
+  const handleDisconnectEmailConfig = () => {
+    clearEmailJsRuntimeConfig();
+    const updated = getEmailJsConfig();
+    setEmailCfg(updated);
+    setEjServiceId(updated.serviceId);
+    setEjTemplateId(updated.templateId);
+    setEjPublicKey(updated.publicKey);
+    setTestEmailStatus({ type: "idle", msg: "" });
+  };
+
+  const handleSendTestEmail = async () => {
+    if (!ejServiceId.trim() || !ejTemplateId.trim() || !ejPublicKey.trim()) {
+      setTestEmailStatus({
+        type: "error",
+        msg: "Önce Service ID, Template ID ve Public Key girip kaydedin.",
+      });
+      return;
+    }
+    saveEmailJsRuntimeConfig(ejServiceId, ejTemplateId, ejPublicKey);
+    setEmailCfg(getEmailJsConfig());
+
+    setTestEmailStatus({
+      type: "sending",
+      msg: "Gerçek test e-postası gönderiliyor...",
+    });
+    const res = await sendGuardianOtpEmail({
+      guardianEmail: testEmailTarget,
+      grade: "12. Sınıf / YKS (Test)",
+    });
+    if (!res.ok) {
+      setTestEmailStatus({ type: "error", msg: res.error });
+      return;
+    }
+    setTestEmailStatus({
+      type: "ok",
+      msg: `✅ Gerçek 6 haneli doğrulama kodu ${res.maskedEmail} adresine başarıyla gönderildi! Gelen kutunuzu (veya Spam klasörünü) kontrol edin.`,
+    });
+  };
 
   const redirectAfterAuth = (user: UserAccount) => {
     const nextPath = searchParams.get("next");
@@ -104,7 +217,8 @@ function LoginContent() {
     }
   };
 
-  const handleRequestOtp = () => {
+  // REAL EMAIL DELIVERY: sends 6-digit OTP to guardian's real inbox via EmailJS
+  const handleSendRealGuardianOtp = async () => {
     setStuError("");
     if (stuPassword.trim().length < 6) {
       setStuError(
@@ -115,49 +229,91 @@ function LoginContent() {
       return;
     }
     if (stuPassword !== stuPasswordConfirm) {
-      setStuError(
-        tr ? "Şifreler eşleşmiyor." : "Passwords do not match."
-      );
+      setStuError(tr ? "Şifreler eşleşmiyor." : "Passwords do not match.");
       return;
     }
-    const res = dbStore.requestGuardianOtp(guardianContact);
+    if (emailCfg.source === "none") {
+      setStuError(
+        tr
+          ? "Gerçek e-posta servisi (EmailJS) henüz bağlanmadı. Aşağıdaki 'E-posta Servisini Bağla' butonuna tıklayıp 1 dakikada bağlayın."
+          : "Real email service (EmailJS) is not connected yet. Click 'Connect Email Service' below."
+      );
+      openEmailSettingsModal();
+      return;
+    }
+
+    setSendingOtp(true);
+    const res = await sendGuardianOtpEmail({
+      guardianEmail,
+      grade: stuGrade,
+    });
+    setSendingOtp(false);
+
     if (!res.ok) {
       setStuError(res.error);
+      if (res.code === "not_configured") {
+        openEmailSettingsModal();
+      }
       return;
     }
-    setOtpRequested({
-      otpCode: res.otpCode,
-      maskedContact: res.maskedContact,
+
+    // Store ONLY one-way OTP hash — plaintext code is NEVER exposed in UI!
+    setOtpChallenge({
+      otpHash: res.otpHash,
+      maskedEmail: res.maskedEmail,
       expiresAt: res.expiresAt,
+      attemptsLeft: 5,
     });
     setEnteredOtp("");
+    setResendCooldown(60);
   };
 
   const handleRegisterStudent = (e: React.FormEvent) => {
     e.preventDefault();
     setStuError("");
-    if (!otpRequested) {
+    if (!otpChallenge) {
       setStuError(
         tr
-          ? "Önce 1. adımda Veli Onay Kodu oluşturmalısınız."
-          : "You must first generate a Guardian Approval Code in Step 1."
+          ? "Önce 1. adımda veli e-posta adresine gerçek 6 haneli doğrulama kodu göndermelisiniz."
+          : "You must first send a real 6-digit code to your guardian's email in Step 1."
       );
       return;
     }
+    if (otpChallenge.attemptsLeft <= 0) {
+      setStuError(
+        tr
+          ? "5 hatalı deneme yapıldı. Güvenlik nedeniyle kod iptal edildi; lütfen yeni kod gönderin."
+          : "5 failed attempts reached. Code invalidated; please request a new email code."
+      );
+      setOtpChallenge(null);
+      return;
+    }
+
     const res = dbStore.registerStudentWithConsent({
       grade: stuGrade,
       password: stuPassword,
-      contactSeed: guardianContact,
+      contactSeed: guardianEmail,
       enteredOtp,
-      expectedOtp: otpRequested.otpCode,
+      expectedOtpHash: otpChallenge.otpHash,
+      expiresAt: otpChallenge.expiresAt,
       acceptedSafety,
       acceptedSmallGroup,
       acceptedPrivacy,
     });
+
     if (!res.ok) {
-      setStuError(res.error);
+      const nextLeft = Math.max(0, otpChallenge.attemptsLeft - 1);
+      setOtpChallenge((prev) =>
+        prev ? { ...prev, attemptsLeft: nextLeft } : null
+      );
+      setStuError(
+        nextLeft === 0
+          ? "Kod 5 kez hatalı girildi ve iptal edildi. Lütfen yeni doğrulama kodu gönderin."
+          : `${res.error} (Kalan deneme: ${nextLeft})`
+      );
       return;
     }
+
     refreshUser();
     setCreatedStudent({ user: res.user, consent: res.consent });
   };
@@ -181,33 +337,13 @@ function LoginContent() {
     redirectAfterAuth(res.user);
   };
 
-  const copyOtpCode = async () => {
-    if (!otpRequested) return;
-    try {
-      await navigator.clipboard.writeText(otpRequested.otpCode);
-      setCopiedOtp(true);
-      setTimeout(() => setCopiedOtp(false), 1800);
-    } catch {
-      // Clipboard fallback
-    }
-  };
-
   const canSubmitStudent =
-    Boolean(otpRequested) &&
+    Boolean(otpChallenge) &&
+    (otpChallenge?.attemptsLeft ?? 0) > 0 &&
     enteredOtp.trim().length === 6 &&
     acceptedSafety &&
     acceptedSmallGroup &&
     acceptedPrivacy;
-
-  const isGuardianEmail = guardianContact.includes("@");
-  const guardianMailtoHref =
-    otpRequested && isGuardianEmail
-      ? `mailto:${encodeURIComponent(guardianContact.trim())}?subject=${encodeURIComponent(
-          "Köprü Ağı — Veli Onay Doğrulama Kodu"
-        )}&body=${encodeURIComponent(
-          `Merhaba,\n\nKöprü Ağı ücretsiz lise matematik akran mentorluğu platformuna çocuğunuzun anonim öğrenci kodu (STD-XX) ile kaydı için tek kullanımlık veli onay kodunuz: ${otpRequested.otpCode}\n\nNot: Platformda öğrencinin ve velinin gerçek adı kesinlikle saklanmaz (KVKK uyumlu Zero-PII). Canlı derslerde kamera kapalıdır.\n\nKöprü Ağı Ekibi`
-        )}`
-      : null;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -266,33 +402,33 @@ function LoginContent() {
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-400/20 px-3 py-1 text-xs font-bold text-teal-200 ring-1 ring-teal-300/30">
               <Sparkles className="h-3.5 w-3.5" />
-              Köprü Ağı v2.0 • Role-Based & Zero-PII
+              Köprü Ağı v2.0 • Real Email OTP &amp; Zero-PII
             </span>
             <h1 className="mt-4 text-2xl font-extrabold leading-tight sm:text-3xl">
               {tr
-                ? "Güvenli, Kişiye Özel ve Veli Onaylı Akran Mentorluğu"
-                : "Safe, Personal & Guardian-Verified Peer Tutoring"}
+                ? "Güvenli, Kişiye Özel ve Gerçek E-posta Veli Onaylı Mentorluk"
+                : "Safe, Personal & Real Email Guardian-Verified Tutoring"}
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-slate-300">
               {tr
-                ? "Her öğrenci kendi anonim STD-XX hesabıyla sorularını, Hint-First kartlarını ve çalışma föyü ilerlemesini takip eder. Canlı ders başlatma ve sınıf yönetimi yalnızca doğrulanmış üniversiteli mentorlara aittir."
-                : "Each student tracks their own questions, Hint-First cards, and sheet progress via an anonymized STD-XX account. Live class hosting is strictly restricted to verified university mentors."}
+                ? "Yeni öğrenci kayıtlarında 6 haneli tek kullanımlık onay kodu doğrudan velinin gerçek e-posta kutusuna gönderilir. Kod ekranda gösterilmez ve velinin e-posta adresi veritabanına asla kaydedilmez."
+                : "For new students, a real 6-digit OTP is emailed directly to the guardian's inbox. The code is never shown on screen, and the guardian's email is never stored in any database."}
             </p>
 
             <div className="mt-6 space-y-3.5">
               <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
                 <div className="flex items-start gap-3">
-                  <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                  <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
                   <div>
                     <p className="text-sm font-bold text-white">
                       {tr
-                        ? "1. Zorunlu Veli Onay Kilidi (Onaysız Üyelik Yok)"
-                        : "1. Hard-Enforced Parental Consent Gate"}
+                        ? "1. Gerçek E-posta Veli Onay Kilidi (Simülasyon Yok)"
+                        : "1. Real Email Guardian OTP Gate (No Simulation)"}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-slate-300">
                       {tr
-                        ? "18 yaş altı öğrenciler için 6 haneli tek kullanımlık veli onay kodu ve 3 çocuk güvenliği onayı doğrulanmadan hesap kesinlikle oluşturulmaz."
-                        : "Accounts for minors cannot be created without verifying a 6-digit guardian OTP and all 3 child-safety/KVKK pledges."}
+                        ? "6 haneli kriptografik kod EmailJS üzerinden velinin gerçek mail kutusuna gider; tarayıcıda yalnızca tek yönlü hash tutulur. Maildeki kod girilmeden hesap açılamaz."
+                        : "A cryptographic 6-digit code is delivered to the guardian's real inbox via EmailJS; only a one-way hash is kept client-side."}
                     </p>
                   </div>
                 </div>
@@ -327,8 +463,8 @@ function LoginContent() {
                     </p>
                     <p className="mt-1 text-xs leading-relaxed text-slate-300">
                       {tr
-                        ? "Öğrenci ve veli adları veritabanına asla yazılmaz. Tüm kayıtlar STD-XX anonim kodu ve maskeli doğrulama özetiyle (VERIFIED-XXXX) saklanır."
-                        : "Student and guardian real names are never written to the database. All records use STD-XX codes and masked proof hashes."}
+                        ? "Öğrenci ve veli adları veya e-postaları veritabanına asla yazılmaz. Tüm kayıtlar STD-XX anonim kodu ve maskeli doğrulama özetiyle (VERIFIED-XXXX) saklanır."
+                        : "Student and guardian real names or emails are never persisted. Records store only STD-XX codes and masked proof hashes."}
                     </p>
                   </div>
                 </div>
@@ -469,13 +605,28 @@ function LoginContent() {
                 <div className="space-y-3">
                   <div>
                     <p className="mb-1.5 text-[11px] font-bold text-emerald-800">
-                      🎓 {tr ? "Veli Onaylı Öğrenci Hesapları (Canlı Ders Başlatamaz)" : "Consented Student Accounts (Cannot Host Live Class)"}
+                      🎓{" "}
+                      {tr
+                        ? "Veli Onaylı Öğrenci Hesapları (Canlı Ders Başlatamaz)"
+                        : "Consented Student Accounts (Cannot Host Live Class)"}
                     </p>
                     <div className="grid grid-cols-3 gap-2">
                       {[
-                        { id: "student-STD-01", code: "STD-01", sub: "12. Sınıf • Canlı Oda Var" },
-                        { id: "student-STD-05", code: "STD-05", sub: "12. Sınıf • Hint Kartı" },
-                        { id: "student-STD-07", code: "STD-07", sub: "12. Sınıf • Parabol" },
+                        {
+                          id: "student-STD-01",
+                          code: "STD-01",
+                          sub: "12. Sınıf • Canlı Oda Var",
+                        },
+                        {
+                          id: "student-STD-05",
+                          code: "STD-05",
+                          sub: "12. Sınıf • Hint Kartı",
+                        },
+                        {
+                          id: "student-STD-07",
+                          code: "STD-07",
+                          sub: "12. Sınıf • Parabol",
+                        },
                       ].map((s) => (
                         <button
                           key={s.id}
@@ -496,15 +647,38 @@ function LoginContent() {
 
                   <div>
                     <p className="mb-1.5 text-[11px] font-bold text-indigo-800">
-                      👨‍🏫 {tr ? "Üniversiteli Mentor Hesapları (Canlı Ders & Analitik Yetkisi)" : "University Mentor Accounts (Live Hosting & Analytics)"}
+                      👨‍🏫{" "}
+                      {tr
+                        ? "Üniversiteli Mentor Hesapları (Canlı Ders & Analitik Yetkisi)"
+                        : "University Mentor Accounts (Live Hosting & Analytics)"}
                     </p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                       {[
-                        { id: "tutor-kerem", name: "Kerem Anıl Kol", dept: "Bilgisayar Müh." },
-                        { id: "tutor-ayca", name: "Ayça Gökmen", dept: "Endüstri Müh." },
-                        { id: "tutor-sude", name: "Şerife Sude A.", dept: "İç Mimarlık" },
-                        { id: "tutor-azra", name: "Azra Helvacı", dept: "Mimarlık" },
-                        { id: "tutor-merve", name: "Merve Yılmaz", dept: "Mimarlık" },
+                        {
+                          id: "tutor-kerem",
+                          name: "Kerem Anıl Kol",
+                          dept: "Bilgisayar Müh.",
+                        },
+                        {
+                          id: "tutor-ayca",
+                          name: "Ayça Gökmen",
+                          dept: "MBG",
+                        },
+                        {
+                          id: "tutor-sude",
+                          name: "Şerife Sude A.",
+                          dept: "MBG",
+                        },
+                        {
+                          id: "tutor-azra",
+                          name: "Azra Helvacı",
+                          dept: "Mimarlık",
+                        },
+                        {
+                          id: "tutor-merve",
+                          name: "Merve Yılmaz",
+                          dept: "Mimarlık",
+                        },
                       ].map((m) => (
                         <button
                           key={m.id}
@@ -527,7 +701,7 @@ function LoginContent() {
             </div>
           )}
 
-          {/* ================= TAB 2: STUDENT REGISTRATION WITH HARD PARENTAL CONSENT GATE ================= */}
+          {/* ================= TAB 2: STUDENT REGISTRATION WITH REAL EMAIL GUARDIAN OTP ================= */}
           {tab === "student_register" && (
             <div className="mt-6">
               {createdStudent ? (
@@ -537,13 +711,13 @@ function LoginContent() {
                   </div>
                   <h2 className="mt-4 text-xl font-extrabold text-emerald-950">
                     {tr
-                      ? "Veli Onayı Doğrulandı & Hesabın Oluşturuldu!"
-                      : "Guardian Consent Verified & Account Created!"}
+                      ? "Veli E-posta Onayı Doğrulandı & Hesabın Oluşturuldu!"
+                      : "Guardian Email Verified & Account Created!"}
                   </h2>
                   <p className="mt-2 text-xs leading-relaxed text-emerald-900">
                     {tr
-                      ? "KVKK uyumlu Zero-PII sistemimiz gereği gerçek adın kaydedilmedi. Bundan sonra giriş yapmak için aşağıdaki anonim öğrenci kodunu kullanacaksın:"
-                      : "Under our KVKK-aligned Zero-PII policy, your real name was not stored. Use your anonymized student code below to sign in:"}
+                      ? "KVKK uyumlu Zero-PII sistemimiz gereği gerçek adın ve veli e-posta adresi kaydedilmedi. Bundan sonra giriş yapmak için aşağıdaki anonim öğrenci kodunu kullanacaksın:"
+                      : "Under our KVKK-aligned Zero-PII policy, neither your name nor your guardian's email was stored. Use your anonymized code below to sign in:"}
                   </p>
                   <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
                     <div className="rounded-xl border border-emerald-200 bg-white p-3">
@@ -577,34 +751,72 @@ function LoginContent() {
                 </div>
               ) : (
                 <>
-                  <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5">
+                  {/* Email Service Status Bar */}
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border p-3.5 text-xs ${
+                      emailCfg.source !== "none"
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-950"
+                        : "border-amber-300 bg-amber-50 text-amber-950"
+                    }`}
+                  >
                     <div className="flex items-start gap-2.5">
-                      <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-                      <div className="text-xs leading-relaxed text-amber-950">
+                      {emailCfg.source !== "none" ? (
+                        <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                      ) : (
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                      )}
+                      <div>
                         <p className="font-extrabold">
-                          {tr
-                            ? "Zorunlu Veli Onay Kilidi Aktif"
-                            : "Mandatory Parental Consent Lock Active"}
+                          {emailCfg.source !== "none"
+                            ? tr
+                              ? "Gerçek E-posta Gönderimi Aktif (EmailJS)"
+                              : "Real Email Delivery Active (EmailJS)"
+                            : tr
+                            ? "Gerçek E-posta Servisi Bağlı Değil (Kurulum Gerekli)"
+                            : "Real Email Service Not Connected Yet"}
                         </p>
-                        <p className="mt-0.5">
-                          {tr
-                            ? "Veli e-posta/telefonuyla üretilen 6 haneli doğrulama kodu ve 3 güvenlik onayı tamamlanmadan yeni öğrenci hesabı KESİNLİKLE oluşturulamaz. Öğrenci ve veli adı sorulmaz."
-                            : "Student accounts CANNOT be created until the 6-digit guardian OTP and all 3 safety/KVKK pledges are verified. Neither student nor parent real names are collected."}
+                        <p className="mt-0.5 text-[11px] opacity-90">
+                          {emailCfg.source !== "none"
+                            ? tr
+                              ? "6 haneli onay kodu ekranda GÖSTERİLMEZ; doğrudan velinin gerçek e-posta kutusuna gider."
+                              : "The 6-digit OTP is NEVER displayed on screen; it goes directly to the guardian's inbox."
+                            : tr
+                            ? "Kodun velinin gerçek mail kutusuna düşmesi için ücretsiz EmailJS hesabınızı 1 dakikada bağlayın."
+                            : "Connect your free EmailJS account in 1 minute so verification codes arrive in real inboxes."}
                         </p>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={openEmailSettingsModal}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                        emailCfg.source !== "none"
+                          ? "border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100"
+                          : "bg-slate-900 text-white hover:bg-slate-800"
+                      }`}
+                    >
+                      <Settings2 className="h-3.5 w-3.5" />
+                      {emailCfg.source !== "none"
+                        ? tr
+                          ? "Mail Ayarı"
+                          : "Mail Config"
+                        : tr
+                        ? "E-posta Servisini Bağla"
+                        : "Connect Email"}
+                    </button>
                   </div>
 
                   <form
                     onSubmit={handleRegisterStudent}
                     className="mt-5 space-y-4"
                   >
-                    {/* Step 1 */}
+                    {/* Step 1: Send Real Email OTP */}
                     <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
                       <p className="mb-3 text-xs font-extrabold uppercase tracking-wider text-slate-700">
                         {tr
-                          ? "Adım 1 — Sınıf, Şifre ve Veli Doğrulama Kodu"
-                          : "Step 1 — Grade, Password & Guardian OTP"}
+                          ? "Adım 1 — Sınıf, Şifre ve Gerçek Veli E-postası"
+                          : "Step 1 — Grade, Password & Guardian Email"}
                       </p>
 
                       <div className="grid gap-3 sm:grid-cols-2">
@@ -627,17 +839,18 @@ function LoginContent() {
                         <div>
                           <label className="mb-1 block text-xs font-bold text-slate-700">
                             {tr
-                              ? "Veli E-posta veya Telefonu (Sadece Onay İçin)"
-                              : "Guardian Email or Phone (OTP Only)"}
+                              ? "Veli E-posta Adresi (Gerçek Mail Kutusu) *"
+                              : "Guardian Email Address (Real Inbox) *"}
                           </label>
                           <input
-                            type="text"
-                            value={guardianContact}
+                            type="email"
+                            required
+                            value={guardianEmail}
                             onChange={(e) => {
-                              setGuardianContact(e.target.value);
-                              setOtpRequested(null);
+                              setGuardianEmail(e.target.value);
+                              setOtpChallenge(null);
                             }}
-                            placeholder="veli@ornek.com veya 05XXXXXXXXX"
+                            placeholder="veli@gmail.com"
                             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
                           />
                         </div>
@@ -676,89 +889,63 @@ function LoginContent() {
 
                       <button
                         type="button"
-                        onClick={handleRequestOtp}
-                        className="mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800"
+                        onClick={handleSendRealGuardianOtp}
+                        disabled={sendingOtp || resendCooldown > 0}
+                        className="mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        <KeyRound className="h-4 w-4 text-amber-300" />
-                        {otpRequested
+                        {sendingOtp ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+                        ) : (
+                          <Send className="h-4 w-4 text-amber-300" />
+                        )}
+                        {sendingOtp
                           ? tr
-                            ? "Yeni 6 Haneli Veli Onay Kodu Üret"
-                            : "Regenerate 6-Digit Guardian Code"
+                            ? "Veli E-postasına Gönderiliyor..."
+                            : "Sending to Guardian Email..."
+                          : resendCooldown > 0
+                          ? tr
+                            ? `Kod Gönderildi • Tekrar Gönder (${resendCooldown}s)`
+                            : `Code Sent • Resend in ${resendCooldown}s`
+                          : otpChallenge
+                          ? tr
+                            ? "Yeni 6 Haneli Doğrulama Kodu Gönder"
+                            : "Send New 6-Digit Email Code"
                           : tr
-                          ? "1. Adım: Veliye 6 Haneli Onay Kodu Gönder"
-                          : "Step 1: Send 6-Digit Code to Guardian"}
+                          ? "1. Adım: 6 Haneli Onay Kodunu Veli E-postasına Gönder"
+                          : "Step 1: Email 6-Digit Code to Guardian"}
                       </button>
                     </div>
 
-                    {/* Step 2: Unlocked only after OTP generated */}
+                    {/* Step 2: Unlocked ONLY after real email was actually delivered */}
                     <div
                       className={`rounded-2xl border p-4 transition ${
-                        otpRequested
+                        otpChallenge
                           ? "border-emerald-300 bg-emerald-50/40"
                           : "border-slate-200 bg-slate-50/40 opacity-60"
                       }`}
                     >
                       <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
                         {tr
-                          ? "Adım 2 — Veli Onay Doğrulaması & Çocuk Güvenliği"
-                          : "Step 2 — Guardian OTP Verification & Child Safety"}
+                          ? "Adım 2 — E-postaya Gelen Kodu Doğrula & Çocuk Güvenliği"
+                          : "Step 2 — Verify Emailed Code & Child Safety"}
                       </p>
 
-                      {otpRequested ? (
+                      {otpChallenge ? (
                         <div className="mt-3 space-y-3.5">
-                          {/* Simulated Guardian Notification Card */}
-                          <div className="rounded-xl border border-teal-200 bg-white p-3.5 shadow-sm">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-800">
-                                <Mail className="h-3.5 w-3.5" />
+                          <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-white p-3.5 text-xs text-emerald-950 shadow-2xs">
+                            <MailCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                            <div className="leading-relaxed">
+                              <p className="font-bold">
                                 {tr
-                                  ? `Veli Onay Bildirimi (${otpRequested.maskedContact})`
-                                  : `Guardian Approval Notice (${otpRequested.maskedContact})`}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={copyOtpCode}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
-                                >
-                                  {copiedOtp ? (
-                                    <Check className="h-3 w-3 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="h-3 w-3" />
-                                  )}
-                                  {copiedOtp
-                                    ? tr
-                                      ? "Kopyalandı"
-                                      : "Copied"
-                                    : tr
-                                    ? "Kodu Kopyala"
-                                    : "Copy"}
-                                </button>
-                                {guardianMailtoHref && (
-                                  <a
-                                    href={guardianMailtoHref}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-800 hover:bg-teal-100"
-                                  >
-                                    {tr ? "E-posta ile İlet" : "Email Guardian"}
-                                  </a>
-                                )}
-                              </div>
-                            </div>
-                            <div className="mt-2.5 flex items-center justify-between rounded-lg bg-slate-900 px-3.5 py-2 text-white">
-                              <span className="text-[11px] text-slate-300">
+                                  ? `6 haneli onay kodu ${otpChallenge.maskedEmail} adresine gönderildi!`
+                                  : `A 6-digit code was emailed to ${otpChallenge.maskedEmail}!`}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-600">
                                 {tr
-                                  ? "Tek Kullanımlık Veli Onay Kodu:"
-                                  : "One-Time Guardian Code:"}
-                              </span>
-                              <span className="font-mono text-lg font-black tracking-[0.25em] text-amber-300">
-                                {otpRequested.otpCode}
-                              </span>
+                                  ? "Veliniz gelen e-postadaki (veya Spam/Gereksiz klasöründeki) 6 haneli kodu okuyup aşağıya girmelidir. Kod 10 dakika geçerlidir ve ekranda asla gösterilmez."
+                                  : "Ask your guardian to check their inbox (or Spam folder) and enter the 6-digit code below. Valid for 10 minutes."}
+                              </p>
                             </div>
-                            <p className="mt-1.5 text-[10px] text-slate-500">
-                              {tr
-                                ? "Pilot sürümde SMS/e-posta sunucusu gerektirmeden velinin ekranında onaylayabilmesi için kod anlık üretilir; iletişim bilginiz veritabanına asla yazılmaz."
-                                : "In this static pilot build, the 6-digit guardian code is generated locally for live guardian review without storing plaintext contact PII."}
-                            </p>
                           </div>
 
                           {/* 3 Mandatory Guardian Checkboxes */}
@@ -804,17 +991,24 @@ function LoginContent() {
                               />
                               <span>
                                 {tr
-                                  ? "Gerçek ad-soyad tutulmayan, yalnızca STD-XX anonim kodu kullanan ve KVKK ilkeleriyle uyumlu (designed in line with KVKK principles) gizlilik yapısını onaylıyorum."
+                                  ? "Gerçek ad-soyad ve veli e-postasının saklanmadığı, yalnızca STD-XX anonim kodu kullanan ve KVKK ilkeleriyle uyumlu (designed in line with KVKK principles) gizlilik yapısını onaylıyorum."
                                   : "I approve the Zero-PII anonymized STD-XX policy designed in line with KVKK principles."}
                               </span>
                             </label>
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-xs font-bold text-slate-800">
-                              {tr
-                                ? "Velinin Onayladığı 6 Haneli Kodu Girin *"
-                                : "Enter Guardian's 6-Digit Verification Code *"}
+                            <label className="mb-1 flex items-center justify-between text-xs font-bold text-slate-800">
+                              <span>
+                                {tr
+                                  ? "Veli E-postasına Gelen 6 Haneli Kodu Girin *"
+                                  : "Enter 6-Digit Code From Guardian's Email *"}
+                              </span>
+                              <span className="font-mono text-[10px] font-semibold text-slate-500">
+                                {tr
+                                  ? `Kalan deneme: ${otpChallenge.attemptsLeft}/5`
+                                  : `Attempts left: ${otpChallenge.attemptsLeft}/5`}
+                              </span>
                             </label>
                             <input
                               type="text"
@@ -824,7 +1018,7 @@ function LoginContent() {
                               onChange={(e) =>
                                 setEnteredOtp(e.target.value.replace(/\D/g, ""))
                               }
-                              placeholder="6 haneli kod (örn. 482910)"
+                              placeholder="• • • • • •"
                               className="w-full rounded-xl border border-emerald-300 bg-white px-3.5 py-2.5 font-mono text-base font-bold tracking-[0.25em] text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                             />
                           </div>
@@ -832,8 +1026,8 @@ function LoginContent() {
                       ) : (
                         <p className="mt-2 text-xs text-slate-500">
                           {tr
-                            ? "🔒 Önce Adım 1'de veli iletişim bilgisini girip 6 haneli onay kodunu oluşturun."
-                            : "🔒 Complete Step 1 first to generate the 6-digit guardian code."}
+                            ? "🔒 Önce Adım 1'de veli e-posta adresine gerçek 6 haneli doğrulama kodunu gönderin."
+                            : "🔒 Complete Step 1 first to send a real 6-digit code to the guardian's email."}
                         </p>
                       )}
                     </div>
@@ -853,11 +1047,11 @@ function LoginContent() {
                       <ShieldCheck className="h-4 w-4" />
                       {canSubmitStudent
                         ? tr
-                          ? "Veli Onayını Doğrula & Anonim Hesap Oluştur"
-                          : "Verify Consent & Create Anonymized Account"
+                          ? "Maildeki Kodu Doğrula & Anonim Hesap Oluştur"
+                          : "Verify Emailed Code & Create Anonymized Account"
                         : tr
-                        ? "Kilitli: Veli Kodu + 3 Güvenlik Onayı Gerekli"
-                        : "Locked: Guardian OTP + 3 Safety Pledges Required"}
+                        ? "Kilitli: Gerçek Veli Mail Kodu + 3 Güvenlik Onayı Gerekli"
+                        : "Locked: Real Guardian Email OTP + 3 Safety Pledges Required"}
                     </button>
                   </form>
                 </>
@@ -989,6 +1183,175 @@ function LoginContent() {
           )}
         </div>
       </div>
+
+      {/* ================= EMAILJS REAL EMAIL DELIVERY SETUP MODAL ================= */}
+      {emailModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Mail className="h-4 w-4 text-teal-700" />
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  {tr
+                    ? "Gerçek E-posta Gönderimi Kurulumu (EmailJS — Ücretsiz)"
+                    : "Real Email Delivery Setup (EmailJS — Free)"}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmailModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* 3-Step Quick Guide */}
+            <div className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/60 p-3.5 text-[11px] leading-relaxed text-teal-950">
+              <div className="flex items-center justify-between">
+                <span className="font-extrabold">
+                  1 Dakikalık Ücretsiz Kurulum (Ayda 200 Gerçek Mail):
+                </span>
+                <a
+                  href="https://dashboard.emailjs.com/sign-up"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-bold text-teal-800 underline"
+                >
+                  emailjs.com
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+              <ol className="list-decimal space-y-1 pl-4">
+                <li>
+                  <strong>Email Services → Add New Service → Gmail</strong> seçip
+                  hesabınızı bağlayın ve <code>Service ID</code> kodunu kopyalayın.
+                </li>
+                <li>
+                  <strong>Email Templates → Create New Template</strong> açın:
+                  <br />• <strong>To Email</strong> alanına:{" "}
+                  <code className="rounded bg-white px-1 font-bold">
+                    {"{{to_email}}"}
+                  </code>
+                  <br />• <strong>Subject</strong>:{" "}
+                  <code className="rounded bg-white px-1">
+                    Köprü Ağı — Veli Onay Kodunuz: {"{{otp_code}}"}
+                  </code>
+                  <br />• <strong>Content</strong>:{" "}
+                  <code className="rounded bg-white px-1">{"{{message}}"}</code>
+                  <br />
+                  Kaydedip <code>Template ID</code> kodunu alın.
+                </li>
+                <li>
+                  <strong>Account → General → Public Key</strong> değerini alıp
+                  aşağıya yapıştırın (veya tüm kullanıcılar için GitHub Secrets&apos;a
+                  ekleyin).
+                </li>
+              </ol>
+            </div>
+
+            <form onSubmit={handleSaveEmailConfig} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  EmailJS Service ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={ejServiceId}
+                  onChange={(e) => setEjServiceId(e.target.value)}
+                  placeholder="service_xxxxxxx"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  EmailJS Template ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={ejTemplateId}
+                  onChange={(e) => setEjTemplateId(e.target.value)}
+                  placeholder="template_xxxxxxx"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">
+                  EmailJS Public Key
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={ejPublicKey}
+                  onChange={(e) => setEjPublicKey(e.target.value)}
+                  placeholder="xxxxxxxxxxxxxxx"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                >
+                  {tr ? "Ayarları Kaydet" : "Save Config"}
+                </button>
+                {emailCfg.source === "runtime" && (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectEmailConfig}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    {tr ? "Temizle" : "Clear"}
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {/* Live Real Email Test Box */}
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <label className="block text-xs font-bold text-slate-800">
+                {tr
+                  ? "Canlı Test: Kendi E-postana Gerçek Kod Gönder"
+                  : "Live Test: Send Real Code to Your Inbox"}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={testEmailTarget}
+                  onChange={(e) => setTestEmailTarget(e.target.value)}
+                  placeholder="kendi-mailin@gmail.com"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSendTestEmail}
+                  disabled={testEmailStatus.type === "sending"}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-amber-300" />
+                  {tr ? "Test Maili At" : "Send Test"}
+                </button>
+              </div>
+              {testEmailStatus.msg && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-[11px] font-semibold ${
+                    testEmailStatus.type === "ok"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                      : testEmailStatus.type === "error"
+                      ? "border-rose-200 bg-rose-50 text-rose-800"
+                      : "border-slate-200 bg-slate-50 text-slate-700"
+                  }`}
+                >
+                  {testEmailStatus.msg}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
