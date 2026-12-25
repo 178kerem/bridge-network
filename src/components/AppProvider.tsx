@@ -61,10 +61,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (savedLang === "tr" || savedLang === "en") {
       setLang(savedLang);
     }
-    const savedWf = window.localStorage.getItem("kopru_wireframe");
-    if (savedWf === "true") {
-      setWireframeMode(true);
-    }
+    window.localStorage.removeItem("kopru_wireframe");
+    document.documentElement.dataset.wireframe = "false";
 
     const syncAll = () => {
       const info = getCloudSyncInfo();
