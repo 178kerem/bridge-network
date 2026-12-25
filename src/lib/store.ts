@@ -1003,7 +1003,115 @@ export const dbStore = {
     return changed;
   },
 
-  // ================= NOTIFICATIONS =================
+  // ================= NOTIFICATIONS & ROOM INVITES =================
+  sendRoomInviteNotifications(input: {
+    tutor: UserAccount;
+    studentCodes: string[];
+    roomCode: string;
+    roomKey: string;
+    questionId: number;
+    questionTitle: string;
+    customNote?: string;
+  }): { ok: true; sentCount: number } | { ok: false; error: string } {
+    if (input.tutor.role !== "tutor") {
+      return {
+        ok: false,
+        error: "Yalnızca üniversiteli mentorlar odaya öğrenci davet edebilir.",
+      };
+    }
+    const uniqueCodes = Array.from(
+      new Set(input.studentCodes.map((c) => sanitizeStudentCode(c)))
+    ).slice(0, 3);
+    if (uniqueCodes.length === 0) {
+      return { ok: false, error: "En az 1 öğrenci seçmelisiniz." };
+    }
+
+    const cleanRoom = input.roomCode.trim().toUpperCase();
+    const cleanKey = input.roomKey.trim().toUpperCase();
+    const href = `/room?room=${encodeURIComponent(cleanRoom)}&key=${encodeURIComponent(
+      cleanKey
+    )}&questionId=${input.questionId}`;
+
+    let state = readState();
+    const extraNote = input.customNote?.trim()
+      ? ` — "${input.customNote.trim()}"`
+      : "";
+
+    for (const code of uniqueCodes) {
+      state = pushNotificationToState(state, {
+        recipient_id: `student-${code}`,
+        title_tr: `📞 Canlı Ders Daveti: ${input.tutor.display_name}`,
+        title_en: `📞 Live Room Invite: ${input.tutor.display_name}`,
+        body_tr: `Soru #${input.questionId} (${input.questionTitle.slice(
+          0,
+          44
+        )}) için ${cleanRoom} odasına davet edildin${extraNote}.`,
+        body_en: `You are invited to room ${cleanRoom} for Question #${input.questionId}${extraNote}.`,
+        href,
+      }).nextState;
+    }
+
+    writeState(state);
+    return { ok: true, sentCount: uniqueCodes.length };
+  },
+
+  scheduleLessonNotification(input: {
+    tutor: UserAccount;
+    question: QuestionItem;
+    scheduledTimeLabel: string;
+    sessionFormatLabel: string;
+    note?: string;
+  }): { ok: true } | { ok: false; error: string } {
+    if (input.tutor.role !== "tutor") {
+      return {
+        ok: false,
+        error: "Yalnızca mentorlar ders planlayabilir.",
+      };
+    }
+    const state = readState();
+    const questions = state.questions.map((q) =>
+      q.id === input.question.id
+        ? {
+            ...q,
+            status: "matched" as QuestionStatus,
+            assigned_tutor: input.tutor.display_name,
+            session_link: `/room?questionId=${q.id}`,
+          }
+        : q
+    );
+
+    const extra = input.note?.trim() ? ` Not: ${input.note.trim()}` : "";
+    const nextState = pushNotificationToState(
+      { ...state, questions },
+      {
+        recipient_id:
+          input.question.owner_id ?? `student-${input.question.student_code}`,
+        title_tr: `📅 Canlı Ders Planlandı: ${input.scheduledTimeLabel}`,
+        title_en: `📅 Live Lesson Scheduled: ${input.scheduledTimeLabel}`,
+        body_tr: `Mentor ${input.tutor.display_name}, #${input.question.id} numaralı sorun için ${input.sessionFormatLabel} oturumu planladı.${extra}`,
+        body_en: `Mentor ${input.tutor.display_name} scheduled a ${input.sessionFormatLabel} session for Question #${input.question.id}.${extra}`,
+        href: "/dashboard",
+      }
+    ).nextState;
+
+    writeState(nextState);
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("questions")
+        .update({
+          status: "matched",
+          assigned_tutor: input.tutor.display_name,
+          session_link: `/room?questionId=${input.question.id}`,
+        })
+        .eq("id", input.question.id)
+        .then(() => {});
+    }
+
+    return { ok: true };
+  },
+
   listNotificationsForUser(user: UserAccount | null): UserNotification[] {
     if (!user) return [];
     const all = readState().notifications;

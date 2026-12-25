@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AppProvider } from "@/components/AppProvider";
+import { LiveNotificationToast } from "@/components/LiveNotificationToast";
 import { Navbar } from "@/components/Navbar";
 
 export const metadata: Metadata = {
@@ -20,6 +21,7 @@ export default function RootLayout({
         <AppProvider>
           <Navbar />
           <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+          <LiveNotificationToast />
         </AppProvider>
       </body>
     </html>
