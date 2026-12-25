@@ -18,8 +18,10 @@ interface RewardWalletProps {
 }
 
 export function RewardWallet({ transactions }: RewardWalletProps) {
-  const { lang } = useAppContext();
-  const [selectedTutor, setSelectedTutor] = useState<string>("all");
+  const { lang, currentUser } = useAppContext();
+  const [selectedTutor, setSelectedTutor] = useState<string>(
+    currentUser?.role === "tutor" ? currentUser.display_name : "all"
+  );
 
   const tutors = useMemo(() => {
     const baseTutors = [

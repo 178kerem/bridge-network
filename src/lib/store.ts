@@ -7,6 +7,7 @@ import type {
   DatabaseState,
   DeliveryMode,
   DifficultyLevel,
+  LiveSessionRecord,
   ParentalConsent,
   QuestionBoardRecord,
   QuestionItem,
@@ -15,9 +16,17 @@ import type {
   StuckCategory,
   SurveyTopic,
   TopicKey,
+  UserAccount,
+  UserNotification,
   WalletTransaction,
 } from "@/types";
 import type { BoardSnapshot, LiveChatMessage } from "./liveSync";
+import {
+  createGuardianProofHash,
+  generateSixDigitOtp,
+  hashSecret,
+  MENTOR_INVITE_CODE,
+} from "./authCrypto";
 import {
   createDefaultBoardForQuestion,
   createDefaultChatForQuestion,
@@ -25,7 +34,8 @@ import {
 import { createInitialDatabase, createMathQuestionSvg } from "./seed";
 import { getSupabaseClient, getSupabaseConfig } from "./supabase";
 
-const STORAGE_KEY = "kopru_agi_db_v4";
+const STORAGE_KEY = "kopru_agi_db_v5";
+const AUTH_SESSION_KEY = "kopru_agi_auth_user_id";
 const CHANGE_EVENT = "kopru_agi_db_changed";
 
 export type CloudSyncStatus = "local" | "connecting" | "connected" | "error";
@@ -53,11 +63,12 @@ function readState(): DatabaseState {
       return seeded;
     }
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    if (parsed.version !== 4 || !Array.isArray(parsed.questions)) {
+    if (parsed.version !== 5 || !Array.isArray(parsed.questions)) {
       const seeded = createInitialDatabase();
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
     }
+    const fallback = createInitialDatabase();
     const mapLegacyTutor = (name: string | null) => {
       if (name === "Pilot Mentor #4") return "Azra Helvacı";
       if (name === "Pilot Mentor #5") return "Merve Yılmaz";
@@ -65,9 +76,22 @@ function readState(): DatabaseState {
     };
 
     return {
+      ...fallback,
       ...parsed,
+      version: 5,
+      accounts:
+        Array.isArray(parsed.accounts) && parsed.accounts.length > 0
+          ? parsed.accounts
+          : fallback.accounts,
+      live_sessions: Array.isArray(parsed.live_sessions)
+        ? parsed.live_sessions
+        : fallback.live_sessions,
+      notifications: Array.isArray(parsed.notifications)
+        ? parsed.notifications
+        : fallback.notifications,
       questions: (parsed.questions ?? []).map((q) => ({
         ...q,
+        owner_id: q.owner_id ?? `student-${q.student_code}`,
         assigned_tutor: mapLegacyTutor(q.assigned_tutor),
       })),
       wallet_transactions: (parsed.wallet_transactions ?? []).map((tr) => ({
@@ -120,7 +144,7 @@ export function getCloudSyncInfo(): {
 }
 
 /**
- * Generates an anonymized student code (e.g., STD-07) and strips any accidental real names.
+ * Generates an anonymized student code (e.g., STD-08) and strips any accidental real names.
  */
 export function sanitizeStudentCode(input?: string): string {
   const cleaned = (input ?? "").trim().toUpperCase();
@@ -129,6 +153,9 @@ export function sanitizeStudentCode(input?: string): string {
   }
   const state = readState();
   const existingNums = [
+    ...state.accounts
+      .filter((a) => a.role === "student")
+      .map((a) => a.identifier),
     ...state.questions.map((q) => q.student_code),
     ...state.parental_consents.map((c) => c.student_code),
     ...state.assessments.map((a) => a.student_code),
@@ -136,23 +163,52 @@ export function sanitizeStudentCode(input?: string): string {
     .map((code) => Number(code.replace(/^STD-/, "")))
     .filter((n) => Number.isFinite(n));
 
-  const nextNum = (existingNums.length > 0 ? Math.max(...existingNums) : 6) + 1;
+  const nextNum = (existingNums.length > 0 ? Math.max(...existingNums) : 7) + 1;
   return `STD-${String(nextNum).padStart(2, "0")}`;
 }
 
-function createMaskedVerificationHash(seedInput: string): string {
-  let hash = 2166136261;
-  const payload = `${seedInput}|${Date.now()}`;
-  for (let i = 0; i < payload.length; i++) {
-    hash ^= payload.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+function maskContactForDisplay(contact: string): string {
+  const trimmed = contact.trim();
+  if (trimmed.includes("@")) {
+    const [local, domain] = trimmed.split("@");
+    const prefix = local.slice(0, Math.min(2, local.length));
+    return `${prefix}***@${domain}`;
   }
-  const hex = (hash >>> 0)
-    .toString(16)
-    .toUpperCase()
-    .slice(0, 4)
-    .padStart(4, "0");
-  return `VERIFIED-${hex} (PII Gizli)`;
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length >= 4) {
+    return `${digits.slice(0, 2)}** *** ** ${digits.slice(-2)}`;
+  }
+  return "*** (Gizli)";
+}
+
+function createMaskedVerificationHash(seedInput: string): string {
+  return createGuardianProofHash(seedInput, "legacy-consent");
+}
+
+function pushNotificationToState(
+  state: DatabaseState,
+  input: Omit<UserNotification, "id" | "read" | "created_at">
+): { nextState: DatabaseState; created: UserNotification } {
+  const created: UserNotification = {
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ...input,
+    read: false,
+    created_at: new Date().toISOString(),
+  };
+  const nextState: DatabaseState = {
+    ...state,
+    notifications: [created, ...state.notifications].slice(0, 80),
+  };
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    void supabase
+      .from("notifications")
+      .upsert(created)
+      .then(() => {});
+  }
+
+  return { nextState, created };
 }
 
 async function pullAllFromSupabase(): Promise<void> {
@@ -168,18 +224,42 @@ async function pullAllFromSupabase(): Promise<void> {
     attRes,
     satRes,
     sRes,
+    accRes,
+    liveRes,
+    notifRes,
   ] = await Promise.all([
     supabase.from("questions").select("*").order("id", { ascending: false }),
     supabase.from("question_boards").select("*"),
-    supabase.from("wallet_transactions").select("*").order("id", { ascending: false }),
-    supabase.from("parental_consents").select("*").order("id", { ascending: false }),
+    supabase
+      .from("wallet_transactions")
+      .select("*")
+      .order("id", { ascending: false }),
+    supabase
+      .from("parental_consents")
+      .select("*")
+      .order("id", { ascending: false }),
     supabase.from("assessments").select("*").order("id", { ascending: false }),
-    supabase.from("attendance").select("*").order("student_code", { ascending: true }),
+    supabase
+      .from("attendance")
+      .select("*")
+      .order("student_code", { ascending: true }),
     supabase.from("satisfaction").select("*").order("id", { ascending: false }),
-    supabase.from("survey_topics").select("*").order("difficulty_votes", { ascending: false }),
+    supabase
+      .from("survey_topics")
+      .select("*")
+      .order("difficulty_votes", { ascending: false }),
+    supabase.from("accounts").select("*").order("created_at", { ascending: true }),
+    supabase
+      .from("live_sessions")
+      .select("*")
+      .order("started_at", { ascending: false }),
+    supabase
+      .from("notifications")
+      .select("*")
+      .order("created_at", { ascending: false }),
   ]);
 
-  const firstError =
+  const coreError =
     qRes.error ||
     bRes.error ||
     wRes.error ||
@@ -189,13 +269,15 @@ async function pullAllFromSupabase(): Promise<void> {
     satRes.error ||
     sRes.error;
 
-  if (firstError) {
-    throw new Error(firstError.message);
+  if (coreError) {
+    throw new Error(coreError.message);
   }
+
+  const localSnapshot = readState();
+  const initial = createInitialDatabase();
 
   // Auto-seed brand-new empty Supabase database on first connection
   if ((qRes.data?.length ?? 0) === 0 && (sRes.data?.length ?? 0) === 0) {
-    const initial = createInitialDatabase();
     await supabase.from("questions").upsert(initial.questions);
     await supabase.from("wallet_transactions").upsert(initial.wallet_transactions);
     await supabase.from("parental_consents").upsert(initial.parental_consents);
@@ -203,8 +285,43 @@ async function pullAllFromSupabase(): Promise<void> {
     await supabase.from("attendance").upsert(initial.attendance);
     await supabase.from("satisfaction").upsert(initial.satisfaction);
     await supabase.from("survey_topics").upsert(initial.survey_topics);
+    if (!accRes.error) {
+      await supabase.from("accounts").upsert(initial.accounts);
+    }
+    if (!liveRes.error) {
+      await supabase.from("live_sessions").upsert(initial.live_sessions);
+    }
+    if (!notifRes.error) {
+      await supabase.from("notifications").upsert(initial.notifications);
+    }
     writeState(initial);
     return;
+  }
+
+  // If v2.0 tables exist in Supabase and are empty, seed them cleanly
+  let resolvedAccounts = localSnapshot.accounts;
+  if (!accRes.error) {
+    if ((accRes.data?.length ?? 0) === 0) {
+      await supabase.from("accounts").upsert(initial.accounts);
+      resolvedAccounts = initial.accounts;
+    } else {
+      resolvedAccounts = (accRes.data ?? []) as UserAccount[];
+    }
+  }
+
+  let resolvedLiveSessions = localSnapshot.live_sessions;
+  if (!liveRes.error) {
+    resolvedLiveSessions = (liveRes.data ?? []) as LiveSessionRecord[];
+  }
+
+  let resolvedNotifications = localSnapshot.notifications;
+  if (!notifRes.error) {
+    if ((notifRes.data?.length ?? 0) === 0) {
+      await supabase.from("notifications").upsert(initial.notifications);
+      resolvedNotifications = initial.notifications;
+    } else {
+      resolvedNotifications = (notifRes.data ?? []) as UserNotification[];
+    }
   }
 
   const boardsMap: Record<string, QuestionBoardRecord> = {};
@@ -214,7 +331,10 @@ async function pullAllFromSupabase(): Promise<void> {
   });
 
   writeState({
-    version: 4,
+    version: 5,
+    accounts: resolvedAccounts,
+    live_sessions: resolvedLiveSessions,
+    notifications: resolvedNotifications,
     questions: (qRes.data ?? []) as QuestionItem[],
     question_boards: boardsMap,
     wallet_transactions: (wRes.data ?? []) as WalletTransaction[],
@@ -226,7 +346,7 @@ async function pullAllFromSupabase(): Promise<void> {
   });
 }
 
-let boardSaveTimers = new Map<number, ReturnType<typeof setTimeout>>();
+const boardSaveTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
 export const dbStore = {
   getState(): DatabaseState {
@@ -256,7 +376,6 @@ export const dbStore = {
       currentCloudError = "";
       emitChange();
 
-      // Subscribe to real-time Postgres changes across all devices
       realtimeCleanup?.();
       const channel = supabase
         .channel("kopru-agi-realtime-all")
@@ -288,6 +407,565 @@ export const dbStore = {
     return fresh;
   },
 
+  // ================= AUTH & PER-USER ACCOUNTS =================
+  listAccounts(): UserAccount[] {
+    return readState().accounts;
+  },
+
+  getCurrentUser(): UserAccount | null {
+    if (!isBrowser()) return null;
+    const savedId = window.localStorage.getItem(AUTH_SESSION_KEY);
+    if (!savedId) return null;
+    const state = readState();
+    const found = state.accounts.find((a) => a.id === savedId) ?? null;
+    if (!found) {
+      window.localStorage.removeItem(AUTH_SESSION_KEY);
+      return null;
+    }
+    return found;
+  },
+
+  setCurrentUserId(userId: string | null): void {
+    if (!isBrowser()) return;
+    if (!userId) {
+      window.localStorage.removeItem(AUTH_SESSION_KEY);
+    } else {
+      window.localStorage.setItem(AUTH_SESSION_KEY, userId);
+    }
+    emitChange();
+  },
+
+  login(
+    identifier: string,
+    password: string
+  ): { ok: true; user: UserAccount } | { ok: false; error: string } {
+    const cleanId = identifier.trim().toLowerCase();
+    const cleanPass = password.trim();
+    if (!cleanId || !cleanPass) {
+      return {
+        ok: false,
+        error: "Kullanıcı kodu/e-posta ve şifre alanları zorunludur.",
+      };
+    }
+
+    const state = readState();
+    const matched = state.accounts.find(
+      (a) => a.identifier.toLowerCase() === cleanId
+    );
+    if (!matched) {
+      return {
+        ok: false,
+        error:
+          "Bu kod veya e-posta ile kayıtlı bir hesap bulunamadı. Yeni öğrenciyseniz önce Veli Onaylı Kayıt adımını tamamlayın.",
+      };
+    }
+
+    if (matched.password_hash !== hashSecret(cleanPass)) {
+      return {
+        ok: false,
+        error: "Şifre hatalı. Lütfen tekrar deneyin.",
+      };
+    }
+
+    // Hard safety invariant: student accounts without verified parental consent cannot sign in
+    if (
+      matched.role === "student" &&
+      (!matched.consent_code || !matched.guardian_verified_hash)
+    ) {
+      return {
+        ok: false,
+        error:
+          "Bu öğrenci hesabında doğrulanmış Veli Onayı bulunmuyor. Giriş engellendi.",
+      };
+    }
+
+    this.setCurrentUserId(matched.id);
+    return { ok: true, user: matched };
+  },
+
+  quickDemoLogin(accountId: string): UserAccount | null {
+    const state = readState();
+    const matched = state.accounts.find((a) => a.id === accountId) ?? null;
+    if (!matched) return null;
+    if (
+      matched.role === "student" &&
+      (!matched.consent_code || !matched.guardian_verified_hash)
+    ) {
+      return null;
+    }
+    this.setCurrentUserId(matched.id);
+    return matched;
+  },
+
+  logout(): void {
+    this.setCurrentUserId(null);
+  },
+
+  /**
+   * Step 1 of Hard-Enforced Guardian Consent Registration:
+   * Validates guardian contact format and generates a 6-digit one-time verification code.
+   * Plaintext guardian contact is NEVER persisted to the database.
+   */
+  requestGuardianOtp(
+    contactInput: string
+  ):
+    | { ok: true; otpCode: string; maskedContact: string; expiresAt: string }
+    | { ok: false; error: string } {
+    const trimmed = contactInput.trim();
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+    const digitCount = trimmed.replace(/\D/g, "").length;
+    const isPhone = digitCount >= 10 && digitCount <= 13;
+
+    if (!isEmail && !isPhone) {
+      return {
+        ok: false,
+        error:
+          "Geçerli bir veli e-posta adresi veya 10 haneli telefon numarası girin (veritabanına asla açık metin kaydedilmez).",
+      };
+    }
+
+    const otpCode = generateSixDigitOtp();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    return {
+      ok: true,
+      otpCode,
+      maskedContact: maskContactForDisplay(trimmed),
+      expiresAt,
+    };
+  },
+
+  /**
+   * Step 2 of Hard-Enforced Guardian Consent Registration:
+   * Strictly blocks account creation unless ALL 3 Child Safety/KVKK pledges are checked
+   * AND the 6-digit Guardian OTP matches exactly.
+   */
+  registerStudentWithConsent(input: {
+    grade: string;
+    password: string;
+    contactSeed: string;
+    enteredOtp: string;
+    expectedOtp: string;
+    acceptedSafety: boolean;
+    acceptedSmallGroup: boolean;
+    acceptedPrivacy: boolean;
+  }):
+    | { ok: true; user: UserAccount; consent: ParentalConsent }
+    | { ok: false; error: string } {
+    if (
+      !input.acceptedSafety ||
+      !input.acceptedSmallGroup ||
+      !input.acceptedPrivacy
+    ) {
+      return {
+        ok: false,
+        error:
+          "Veli izni olmadan üyelik oluşturulamaz: 3 Çocuk Güvenliği ve KVKK onay kutusunun tamamı işaretlenmelidir.",
+      };
+    }
+
+    if (!input.contactSeed.trim() || !input.expectedOtp.trim()) {
+      return {
+        ok: false,
+        error:
+          "Önce 1. adımda velinize 6 haneli onay kodu oluşturmanız gerekir.",
+      };
+    }
+
+    if (
+      !/^\d{6}$/.test(input.enteredOtp.trim()) ||
+      input.enteredOtp.trim() !== input.expectedOtp.trim()
+    ) {
+      return {
+        ok: false,
+        error:
+          "6 haneli Veli Onay Kodu eşleşmiyor! Onaysız öğrenci hesabı oluşturulması sistem tarafından engellendi.",
+      };
+    }
+
+    if (input.password.trim().length < 6) {
+      return {
+        ok: false,
+        error: "Öğrenci şifresi en az 6 karakter olmalıdır.",
+      };
+    }
+
+    const state = readState();
+    const anonCode = sanitizeStudentCode();
+    const nextConsentId =
+      state.parental_consents.reduce((m, c) => Math.max(m, c.id), 0) + 1;
+    const consentCode = `CNS-2026-${String(nextConsentId).padStart(3, "0")}`;
+    const verifiedHash = createGuardianProofHash(
+      input.contactSeed,
+      input.enteredOtp
+    );
+    const now = new Date().toISOString();
+
+    const newConsent: ParentalConsent = {
+      id: nextConsentId,
+      consent_code: consentCode,
+      student_code: anonCode,
+      grade: input.grade,
+      guardian_verified_hash: verifiedHash,
+      accepted_safety_rules: true,
+      accepted_small_group: true,
+      accepted_privacy: true,
+      signed_at: now,
+    };
+
+    const newUser: UserAccount = {
+      id: `student-${anonCode}`,
+      role: "student",
+      identifier: anonCode,
+      display_name: anonCode, // Strict Zero-PII: never store real student name
+      password_hash: hashSecret(input.password),
+      grade: input.grade,
+      consent_code: consentCode,
+      guardian_verified_hash: verifiedHash,
+      completed_sheets: [],
+      streak_days: 1,
+      created_at: now,
+    };
+
+    const newAttendance: AttendanceRecord = {
+      student_code: anonCode,
+      grade: input.grade,
+      week5_attended: false,
+      week6_attended: false,
+      week7_attended: false,
+    };
+
+    let nextState: DatabaseState = {
+      ...state,
+      accounts: [...state.accounts, newUser],
+      parental_consents: [newConsent, ...state.parental_consents],
+      attendance: state.attendance.some((a) => a.student_code === anonCode)
+        ? state.attendance
+        : [...state.attendance, newAttendance],
+    };
+
+    // Welcome notification for new student
+    nextState = pushNotificationToState(nextState, {
+      recipient_id: newUser.id,
+      title_tr: `Hoş Geldin ${anonCode}! Veli Onayın Doğrulandı`,
+      title_en: `Welcome ${anonCode}! Parental Consent Verified`,
+      body_tr: `${consentCode} kodlu onay kaydın aktif. İlk sorunu yükleyebilir veya Pre-Test'i çözebilirsin.`,
+      body_en: `Consent ${consentCode} is active. Upload your first question or take the Pre-Test.`,
+      href: "/dashboard",
+    }).nextState;
+
+    // Notify mentors
+    nextState = pushNotificationToState(nextState, {
+      recipient_id: "ALL_TUTORS",
+      title_tr: `Yeni Veli Onaylı Öğrenci: ${anonCode}`,
+      title_en: `New Consented Student: ${anonCode}`,
+      body_tr: `${anonCode} (${input.grade}) 2 aşamalı veli doğrulamasıyla (${consentCode}) platforma katıldı.`,
+      body_en: `${anonCode} (${input.grade}) joined with 2-step guardian verification (${consentCode}).`,
+      href: "/assessment",
+    }).nextState;
+
+    writeState(nextState);
+    this.setCurrentUserId(newUser.id);
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase.from("accounts").upsert(newUser).then(() => {});
+      void supabase
+        .from("parental_consents")
+        .insert({
+          consent_code: newConsent.consent_code,
+          student_code: newConsent.student_code,
+          grade: newConsent.grade,
+          guardian_verified_hash: newConsent.guardian_verified_hash,
+          accepted_safety_rules: true,
+          accepted_small_group: true,
+          accepted_privacy: true,
+        })
+        .then(() => {});
+      void supabase.from("attendance").upsert(newAttendance).then(() => {});
+    }
+
+    return { ok: true, user: newUser, consent: newConsent };
+  },
+
+  registerMentor(input: {
+    fullName: string;
+    email: string;
+    department: string;
+    inviteCode: string;
+    password: string;
+    acceptedEthics: boolean;
+  }): { ok: true; user: UserAccount } | { ok: false; error: string } {
+    if (!input.acceptedEthics) {
+      return {
+        ok: false,
+        error: "Mentor Çocuk Güvenliği ve Hint-First Etik Sözleşmesini onaylamalısınız.",
+      };
+    }
+    if (input.inviteCode.trim().toUpperCase() !== MENTOR_INVITE_CODE) {
+      return {
+        ok: false,
+        error: `Geçersiz Mentor Davet Kodu. Pilot ekip davet kodu gereklidir (${MENTOR_INVITE_CODE}).`,
+      };
+    }
+    const cleanName = input.fullName.trim();
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanDept = input.department.trim();
+    if (cleanName.length < 3 || !cleanEmail.includes("@") || !cleanDept) {
+      return {
+        ok: false,
+        error: "Ad Soyad, geçerli üniversite e-postası ve bölüm bilgisi zorunludur.",
+      };
+    }
+    if (input.password.trim().length < 6) {
+      return {
+        ok: false,
+        error: "Şifre en az 6 karakter olmalıdır.",
+      };
+    }
+
+    const state = readState();
+    if (
+      state.accounts.some((a) => a.identifier.toLowerCase() === cleanEmail)
+    ) {
+      return {
+        ok: false,
+        error: "Bu e-posta adresi ile zaten bir mentor hesabı mevcut.",
+      };
+    }
+
+    const slug = cleanEmail.split("@")[0].replace(/[^a-z0-9]/g, "");
+    const newMentor: UserAccount = {
+      id: `tutor-${slug}-${Date.now().toString(36).slice(-3)}`,
+      role: "tutor",
+      identifier: cleanEmail,
+      display_name: cleanName,
+      password_hash: hashSecret(input.password),
+      department: cleanDept,
+      completed_sheets: [],
+      streak_days: 1,
+      created_at: new Date().toISOString(),
+    };
+
+    const nextState: DatabaseState = {
+      ...state,
+      accounts: [...state.accounts, newMentor],
+    };
+    writeState(nextState);
+    this.setCurrentUserId(newMentor.id);
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase.from("accounts").upsert(newMentor).then(() => {});
+    }
+
+    return { ok: true, user: newMentor };
+  },
+
+  toggleCompletedSheet(userId: string, sheetId: string): UserAccount | null {
+    const state = readState();
+    let updatedUser: UserAccount | null = null;
+    const accounts = state.accounts.map((acc) => {
+      if (acc.id !== userId) return acc;
+      const exists = acc.completed_sheets.includes(sheetId);
+      const completed_sheets = exists
+        ? acc.completed_sheets.filter((id) => id !== sheetId)
+        : [...acc.completed_sheets, sheetId];
+      updatedUser = { ...acc, completed_sheets };
+      return updatedUser;
+    });
+
+    if (updatedUser) {
+      writeState({ ...state, accounts });
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        void supabase
+          .from("accounts")
+          .update({
+            completed_sheets: (updatedUser as UserAccount).completed_sheets,
+          })
+          .eq("id", userId)
+          .then(() => {});
+      }
+    }
+    return updatedUser;
+  },
+
+  // ================= LIVE SESSIONS (STRICT MENTOR-ONLY HOSTING) =================
+  listLiveSessions(): LiveSessionRecord[] {
+    return [...readState().live_sessions].sort((a, b) =>
+      b.started_at.localeCompare(a.started_at)
+    );
+  },
+
+  listActiveLiveSessions(): LiveSessionRecord[] {
+    return this.listLiveSessions().filter((s) => s.status === "active");
+  },
+
+  startHostedLiveSession(input: {
+    room_code: string;
+    question_id: number;
+    question_title: string;
+    topic: TopicKey;
+    tutor: UserAccount;
+    target_student_code: string | null;
+    delivery_mode?: DeliveryMode;
+  }): { ok: true; session: LiveSessionRecord } | { ok: false; error: string } {
+    if (input.tutor.role !== "tutor") {
+      return {
+        ok: false,
+        error:
+          "Yetkisiz işlem: Yalnızca doğrulanmış üniversiteli mentorlar canlı ders başlatabilir.",
+      };
+    }
+
+    const state = readState();
+    const cleanRoom = input.room_code.trim().toUpperCase();
+    const session: LiveSessionRecord = {
+      room_code: cleanRoom,
+      question_id: input.question_id,
+      question_title: input.question_title,
+      topic: input.topic,
+      tutor_id: input.tutor.id,
+      tutor_name: input.tutor.display_name,
+      target_student_code: input.target_student_code,
+      delivery_mode: input.delivery_mode ?? "live_45",
+      status: "active",
+      started_at: new Date().toISOString(),
+    };
+
+    const filtered = state.live_sessions.filter(
+      (s) => s.room_code !== cleanRoom
+    );
+    const questions = state.questions.map((q) =>
+      q.id === input.question_id
+        ? {
+            ...q,
+            status: "in_session" as QuestionStatus,
+            assigned_tutor: input.tutor.display_name,
+            session_link: `/room?room=${cleanRoom}&questionId=${input.question_id}`,
+          }
+        : q
+    );
+
+    let nextState: DatabaseState = {
+      ...state,
+      live_sessions: [session, ...filtered],
+      questions,
+    };
+
+    if (input.target_student_code) {
+      nextState = pushNotificationToState(nextState, {
+        recipient_id: `student-${input.target_student_code}`,
+        title_tr: `Canlı Ders Başladı (${cleanRoom})`,
+        title_en: `Live Lesson Started (${cleanRoom})`,
+        body_tr: `Mentor ${input.tutor.display_name}, #${input.question_id} numaralı sorun için canlı tahtayı açtı.`,
+        body_en: `Tutor ${input.tutor.display_name} opened the live board for question #${input.question_id}.`,
+        href: `/room?room=${cleanRoom}&questionId=${input.question_id}`,
+      }).nextState;
+    }
+
+    writeState(nextState);
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase.from("live_sessions").upsert(session).then(() => {});
+      void supabase
+        .from("questions")
+        .update({
+          status: "in_session",
+          assigned_tutor: input.tutor.display_name,
+          session_link: `/room?room=${cleanRoom}&questionId=${input.question_id}`,
+        })
+        .eq("id", input.question_id)
+        .then(() => {});
+    }
+
+    return { ok: true, session };
+  },
+
+  endHostedLiveSession(roomCode: string, tutor: UserAccount): boolean {
+    if (tutor.role !== "tutor") return false;
+    const state = readState();
+    const cleanRoom = roomCode.trim().toUpperCase();
+    let changed = false;
+    const live_sessions = state.live_sessions.map((s) => {
+      if (s.room_code !== cleanRoom) return s;
+      changed = true;
+      return { ...s, status: "ended" as const };
+    });
+
+    if (changed) {
+      writeState({ ...state, live_sessions });
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        void supabase
+          .from("live_sessions")
+          .update({ status: "ended" })
+          .eq("room_code", cleanRoom)
+          .then(() => {});
+      }
+    }
+    return changed;
+  },
+
+  // ================= NOTIFICATIONS =================
+  listNotificationsForUser(user: UserAccount | null): UserNotification[] {
+    if (!user) return [];
+    const all = readState().notifications;
+    return all
+      .filter((n) => {
+        if (user.role === "tutor") {
+          return n.recipient_id === user.id || n.recipient_id === "ALL_TUTORS";
+        }
+        return n.recipient_id === user.id;
+      })
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  },
+
+  markNotificationRead(id: string): void {
+    const state = readState();
+    const notifications = state.notifications.map((n) =>
+      n.id === id ? { ...n, read: true } : n
+    );
+    writeState({ ...state, notifications });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("notifications")
+        .update({ read: true })
+        .eq("id", id)
+        .then(() => {});
+    }
+  },
+
+  markAllNotificationsRead(user: UserAccount): void {
+    const state = readState();
+    const idsToMark: string[] = [];
+    const notifications = state.notifications.map((n) => {
+      const matches =
+        user.role === "tutor"
+          ? n.recipient_id === user.id || n.recipient_id === "ALL_TUTORS"
+          : n.recipient_id === user.id;
+      if (matches && !n.read) {
+        idsToMark.push(n.id);
+        return { ...n, read: true };
+      }
+      return n;
+    });
+    if (idsToMark.length === 0) return;
+    writeState({ ...state, notifications });
+
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      void supabase
+        .from("notifications")
+        .update({ read: true })
+        .in("id", idsToMark)
+        .then(() => {});
+    }
+  },
+
   // ================= PER-QUESTION WHITEBOARD =================
   getQuestionBoard(
     questionId: number,
@@ -301,9 +979,10 @@ export const dbStore = {
     if (record && record.snapshot_json) {
       return {
         snapshot: record.snapshot_json as BoardSnapshot,
-        chat: Array.isArray(record.chat_json) && record.chat_json.length > 0
-          ? (record.chat_json as LiveChatMessage[])
-          : createDefaultChatForQuestion(q),
+        chat:
+          Array.isArray(record.chat_json) && record.chat_json.length > 0
+            ? (record.chat_json as LiveChatMessage[])
+            : createDefaultChatForQuestion(q),
       };
     }
 
@@ -333,7 +1012,6 @@ export const dbStore = {
       },
     });
 
-    // Debounced PostgreSQL upsert so rapid strokes stay smooth
     const supabase = getSupabaseClient();
     if (supabase) {
       const existingTimer = boardSaveTimers.get(questionId);
@@ -371,6 +1049,7 @@ export const dbStore = {
   },
 
   addQuestion(input: {
+    owner_id?: string;
     student_code?: string;
     grade: string;
     topic: TopicKey;
@@ -384,6 +1063,7 @@ export const dbStore = {
     const state = readState();
     const nextId = state.questions.reduce((m, q) => Math.max(m, q.id), 0) + 1;
     const anonCode = sanitizeStudentCode(input.student_code);
+    const ownerId = input.owner_id ?? `student-${anonCode}`;
     const imageData =
       input.image_data && input.image_data.startsWith("data:image/")
         ? input.image_data
@@ -395,6 +1075,7 @@ export const dbStore = {
 
     const created: QuestionItem = {
       id: nextId,
+      owner_id: ownerId,
       student_code: anonCode,
       grade: input.grade,
       topic: input.topic,
@@ -411,13 +1092,26 @@ export const dbStore = {
       created_at: new Date().toISOString(),
     };
 
-    writeState({ ...state, questions: [created, ...state.questions] });
+    const withNotif = pushNotificationToState(
+      { ...state, questions: [created, ...state.questions] },
+      {
+        recipient_id: "ALL_TUTORS",
+        title_tr: `Yeni Anonim Soru (#${nextId}) • ${anonCode}`,
+        title_en: `New Anonymized Question (#${nextId}) • ${anonCode}`,
+        body_tr: `${created.title.slice(0, 72)}`,
+        body_en: `${created.title.slice(0, 72)}`,
+        href: "/tutor",
+      }
+    ).nextState;
+
+    writeState(withNotif);
 
     const supabase = getSupabaseClient();
     if (supabase) {
       void supabase
         .from("questions")
         .insert({
+          owner_id: created.owner_id,
           student_code: created.student_code,
           grade: created.grade,
           topic: created.topic,
@@ -439,10 +1133,7 @@ export const dbStore = {
     return created;
   },
 
-  saveAsyncHintCard(
-    id: number,
-    card: AsyncHintCard
-  ): QuestionItem | null {
+  saveAsyncHintCard(id: number, card: AsyncHintCard): QuestionItem | null {
     const state = readState();
     let updated: QuestionItem | null = null;
     const questions = state.questions.map((q) => {
@@ -457,7 +1148,20 @@ export const dbStore = {
       return updated;
     });
     if (updated) {
-      writeState({ ...state, questions });
+      const finalQ = updated as QuestionItem;
+      const withNotif = pushNotificationToState(
+        { ...state, questions },
+        {
+          recipient_id: finalQ.owner_id ?? `student-${finalQ.student_code}`,
+          title_tr: `Aynı Gün Hint-First Kartın Hazır (#${id})`,
+          title_en: `Same-Day Hint-First Card Ready (#${id})`,
+          body_tr: `${card.tutor_name}, "${finalQ.title.slice(0, 48)}" sorun için adım adım ipucu kartı yayınladı.`,
+          body_en: `${card.tutor_name} published a step-by-step Hint-First card for "${finalQ.title.slice(0, 48)}".`,
+          href: "/dashboard",
+        }
+      ).nextState;
+      writeState(withNotif);
+
       const supabase = getSupabaseClient();
       if (supabase) {
         void supabase
@@ -498,8 +1202,35 @@ export const dbStore = {
       return updated;
     });
     if (updated) {
-      writeState({ ...state, questions });
       const finalRecord = updated as QuestionItem;
+      let nextState: DatabaseState = { ...state, questions };
+
+      if (
+        (patch.status === "matched" || patch.status === "in_session") &&
+        finalRecord.assigned_tutor
+      ) {
+        nextState = pushNotificationToState(nextState, {
+          recipient_id:
+            finalRecord.owner_id ?? `student-${finalRecord.student_code}`,
+          title_tr:
+            patch.status === "in_session"
+              ? `Sorun Canlı Tahtaya Alındı (#${id})`
+              : `Mentorun Eşleşti (#${id})`,
+          title_en:
+            patch.status === "in_session"
+              ? `Question Opened on Live Board (#${id})`
+              : `Tutor Matched (#${id})`,
+          body_tr: `${finalRecord.assigned_tutor}, "${finalRecord.title.slice(0, 48)}" sorusu için eşleşti.`,
+          body_en: `${finalRecord.assigned_tutor} claimed "${finalRecord.title.slice(0, 48)}".`,
+          href:
+            patch.status === "in_session"
+              ? `/room?questionId=${id}`
+              : "/dashboard",
+        }).nextState;
+      }
+
+      writeState(nextState);
+
       const supabase = getSupabaseClient();
       if (supabase) {
         void supabase

@@ -104,7 +104,7 @@ const WEEKLY_PROGRESS = [
   },
   {
     week: "Week 6",
-    status: "current" as const,
+    status: "done" as const,
     titleTr: "v1.6 Etki Ölçümü, Otomatik \\text{} & B Planı",
     titleEn: "v1.6 Measuring Impact, Auto \\text{} & Fallback Plan",
     summaryTr: "Türkçe LaTeX otomatik \\text{} sarmalayıcı, Hafta Sonu 20–30 dk Mikro-Slot, Asenkron Hint-First Kartları, STD-01–STD-07 ilk etki verileri ve Zero-PII CSV.",
@@ -112,11 +112,11 @@ const WEEKLY_PROGRESS = [
   },
   {
     week: "Week 7",
-    status: "upcoming" as const,
-    titleTr: "Final Ürün (v2.0) & Project Fair (25 Aralık)",
-    titleEn: "Final Product (v2.0) & Project Fair (Dec 25)",
-    summaryTr: "Son ürün dondurma, A1 Project Fair posteri, basılı Quick-Start/Föy kopyaları ve final istatistik sunumu.",
-    summaryEn: "Production freeze, A1 Project Fair poster, printed guides/sheets, and final impact presentation.",
+    status: "current" as const,
+    titleTr: "v2.0 Final Ürün: Rol Bazlı Giriş, Veli Onay Kilidi & Kişiye Özel DB",
+    titleEn: "v2.0 Final Release: Role-Based Auth, Consent Gate & Personal DB",
+    summaryTr: "Öğrenci/Mentor girişi (/login), 2 aşamalı zorunlu Veli Onay OTP kilidi, kişiye özel soru/test/bildirim veritabanı ve yalnızca Mentorların canlı ders başlatabildiği güvenli Canlı Oda.",
+    summaryEn: "Student/Mentor auth (/login), hard-enforced 2-step Guardian OTP consent gate, per-user DB scoping & Mentor-only live class hosting.",
   },
 ];
 
@@ -327,29 +327,29 @@ export default function HomePage() {
             </p>
             <div className="flex flex-wrap gap-2.5 pt-2">
               <Link
+                href="/login"
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition-colors hover:bg-teal-800"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                {t(lang, "Giriş Yap / Veli Onaylı Kayıt", "Sign In / Consented Sign Up")}
+              </Link>
+              <Link
                 href="/dashboard"
-                className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50"
               >
                 <LayoutDashboard className="h-4 w-4" />
-                {t(lang, "Öğrenci Panelini Aç", "Open Student Dashboard")}
+                {t(lang, "Öğrenci Paneli", "Student Dashboard")}
               </Link>
               <Link
                 href="/room"
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50"
               >
                 <PenTool className="h-4 w-4" />
                 {t(lang, "Canlı Grafik Tahtası", "Live Graph Whiteboard")}
               </Link>
               <Link
-                href="/assessment"
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
-              >
-                <ClipboardCheck className="h-4 w-4" />
-                {t(lang, "Pre/Post-Test & SUS", "Pre/Post-Test & SUS")}
-              </Link>
-              <Link
                 href="/guide"
-                className="inline-flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-sm font-semibold text-teal-900 hover:bg-teal-100 transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-sm font-semibold text-teal-900 transition-colors hover:bg-teal-100"
               >
                 <BookOpen className="h-4 w-4" />
                 {t(lang, "1 Sayfalık Quick-Start", "1-Page Quick-Start")}

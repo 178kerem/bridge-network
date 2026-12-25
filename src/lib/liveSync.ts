@@ -92,6 +92,12 @@ export type LivePacket =
       allowStudentDraw: boolean;
     }
   | {
+      type: "hand_raise";
+      id: string;
+      studentCode: string;
+      timestamp: string;
+    }
+  | {
       type: "room_full";
     };
 
@@ -232,6 +238,10 @@ export class LiveRoomTransport {
     if (packet.type === "chat_message") {
       if (this.seenPacketIds.has(packet.message.id)) return;
       this.seenPacketIds.add(packet.message.id);
+    }
+    if (packet.type === "hand_raise") {
+      if (this.seenPacketIds.has(packet.id)) return;
+      this.seenPacketIds.add(packet.id);
     }
 
     if (this.role === "student" && packet.type === "full_state") {
@@ -374,7 +384,11 @@ export class LiveRoomTransport {
             const packet = rawData as LivePacket;
             if (!packet || typeof packet !== "object") return;
             this.handleIncoming(packet, conn.peer);
-            if (packet.type === "board_patch" || packet.type === "chat_message") {
+            if (
+              packet.type === "board_patch" ||
+              packet.type === "chat_message" ||
+              packet.type === "hand_raise"
+            ) {
               this.sendToPeers(packet, conn.peer);
             }
           });

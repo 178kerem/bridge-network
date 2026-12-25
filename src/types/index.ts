@@ -1,5 +1,7 @@
 export type Language = "tr" | "en";
 
+export type UserRole = "student" | "tutor";
+
 export type TopicKey = "functions" | "polynomials" | "quadratics" | "other";
 
 export type DifficultyLevel = "foundation" | "intermediate" | "yks_advanced";
@@ -14,6 +16,46 @@ export type StuckCategory =
 
 export type DeliveryMode = "live_45" | "micro_weekend" | "async_hint";
 
+export interface UserAccount {
+  id: string;
+  role: UserRole;
+  identifier: string; // Anonymized STD-XX for students, university email for tutors
+  display_name: string; // STD-XX for students (Zero-PII), full name for tutors
+  password_hash: string;
+  grade?: string; // For students
+  department?: string; // For tutors
+  consent_code?: string; // Mandatory for students (CNS-2026-XXX)
+  guardian_verified_hash?: string; // Mandatory masked guardian proof for students
+  completed_sheets: string[]; // Personal learning sheet completion tracker
+  streak_days: number;
+  created_at: string;
+}
+
+export interface LiveSessionRecord {
+  room_code: string;
+  question_id: number;
+  question_title: string;
+  topic: TopicKey;
+  tutor_id: string;
+  tutor_name: string;
+  target_student_code: string | null;
+  delivery_mode: DeliveryMode;
+  status: "active" | "ended";
+  started_at: string;
+}
+
+export interface UserNotification {
+  id: string;
+  recipient_id: string; // UserAccount.id or "ALL_TUTORS"
+  title_tr: string;
+  title_en: string;
+  body_tr: string;
+  body_en: string;
+  href: string;
+  read: boolean;
+  created_at: string;
+}
+
 export interface AsyncHintCard {
   hint1: string;
   hint2: string;
@@ -24,6 +66,7 @@ export interface AsyncHintCard {
 
 export interface QuestionItem {
   id: number;
+  owner_id?: string; // Links question to specific student UserAccount.id
   student_code: string; // Anonymized participant code (e.g. STD-01). No real names stored.
   grade: string;
   topic: TopicKey;
@@ -122,6 +165,9 @@ export interface QuestionBoardRecord {
 
 export interface DatabaseState {
   version: number;
+  accounts: UserAccount[];
+  live_sessions: LiveSessionRecord[];
+  notifications: UserNotification[];
   questions: QuestionItem[];
   question_boards: Record<string, QuestionBoardRecord>;
   wallet_transactions: WalletTransaction[];

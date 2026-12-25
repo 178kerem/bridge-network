@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Camera,
   CheckCircle2,
   HelpCircle,
   Lock,
   Send,
+  ShieldCheck,
   UploadCloud,
 } from "lucide-react";
 import { useAppContext } from "./AppProvider";
@@ -31,20 +32,33 @@ interface QuestionUploadFormProps {
 }
 
 export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
-  const { lang } = useAppContext();
+  const { lang, currentUser } = useAppContext();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [studentCode, setStudentCode] = useState("");
-  const [grade, setGrade] = useState("12. Sınıf / YKS");
+  const isStudent = currentUser?.role === "student";
+  const [studentCode, setStudentCode] = useState(
+    isStudent ? currentUser.identifier : ""
+  );
+  const [grade, setGrade] = useState(
+    isStudent && currentUser.grade ? currentUser.grade : "12. Sınıf / YKS"
+  );
   const [topic, setTopic] = useState<TopicKey>("functions");
   const [difficulty, setDifficulty] = useState<DifficultyLevel>("intermediate");
-  const [stuckCategory, setStuckCategory] = useState<StuckCategory>("concept_gap");
+  const [stuckCategory, setStuckCategory] =
+    useState<StuckCategory>("concept_gap");
   const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>("live_45");
   const [title, setTitle] = useState("");
   const [stuckPoint, setStuckPoint] = useState("");
   const [imageData, setImageData] = useState<string>("");
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    if (currentUser?.role === "student") {
+      setStudentCode(currentUser.identifier);
+      if (currentUser.grade) setGrade(currentUser.grade);
+    }
+  }, [currentUser]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -85,8 +99,12 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
       return;
     }
 
+    const effectiveCode = isStudent ? currentUser.identifier : studentCode;
+    const effectiveOwnerId = isStudent ? currentUser.id : undefined;
+
     const created = dbStore.addQuestion({
-      student_code: studentCode,
+      owner_id: effectiveOwnerId,
+      student_code: effectiveCode,
       grade,
       topic,
       difficulty,
@@ -98,7 +116,7 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
     });
 
     onCreated(created);
-    setStudentCode("");
+    if (!isStudent) setStudentCode("");
     setTitle("");
     setStuckPoint("");
     setImageData("");
@@ -106,8 +124,8 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
     setSuccessMsg(
       t(
         lang,
-        `Sorun ${created.student_code} anonim koduyla havuza eklendi ve Mentor Eşleştirme Panosuna düştü!`,
-        `Question submitted anonymously as ${created.student_code} and synced to the Tutor Matching Board!`
+        `Sorun ${created.student_code} kişisel hesabına eklendi ve Mentor Eşleştirme Panosuna bildirim olarak gönderildi!`,
+        `Question saved to ${created.student_code} and sent as a live notification to Mentors!`
       )
     );
   };
@@ -115,26 +133,30 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="wf-card rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4"
+      className="wf-card space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
           <span className="wf-only mb-1 rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
             MODULE 1: ANONYMIZED DIAGNOSTIC QUESTION-UPLOAD HUB
           </span>
-          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+          <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
             <Camera className="h-4 w-4 text-teal-700" />
-            {t(lang, "Çözemediğin Soruyu Anonim Yükle", "Upload Your Unsolved Math Question Anonymously")}
+            {t(
+              lang,
+              "Çözemediğin Soruyu Yükle",
+              "Upload Your Unsolved Math Question"
+            )}
           </h2>
           <p className="text-xs text-slate-500">
             {t(
               lang,
-              "Fotoğrafını yükle, konuyu ve takılma türünü seç. Gerçek ad-soyad istenmez; sistem seni anonim STD koduyla eşleştirir.",
-              "Upload a photo, tag topic and stuck-point type. No real names collected—matched strictly via anonymous STD code."
+              "Fotoğrafını yükle, konuyu ve takılma türünü seç. Mentor eşleştiğinde veya canlı ders açtığında anlık bildirim alırsın.",
+              "Upload a photo, tag topic and stuck-point type. You will receive instant notifications when a mentor matches or starts a live room."
             )}
           </p>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 border border-emerald-200">
+        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
           <Lock className="h-3 w-3" />
           {t(lang, "Anonim & Ücretsiz", "Anonymous & Free")}
         </span>
@@ -143,22 +165,37 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">
-            {t(lang, "Anonim Öğrenci Kodu (Opsiyonel)", "Anonymous Student Code (Optional)")}
+            {isStudent
+              ? t(lang, "Kişisel Anonim Kodun (Kilitli)", "Your Anonymized Code (Locked)")
+              : t(
+                  lang,
+                  "Anonim Öğrenci Kodu (Opsiyonel)",
+                  "Anonymous Student Code (Optional)"
+                )}
           </label>
-          <input
-            type="text"
-            value={studentCode}
-            onChange={(e) => setStudentCode(e.target.value)}
-            placeholder={t(lang, "Boş bırak → otomatik STD-07 atanır", "Leave blank → auto-assigns STD-07")}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
-          />
-          <p className="mt-0.5 text-[10px] text-slate-500">
-            {t(
-              lang,
-              "KVKK / Çocuk Güvenliği: Gerçek ad yazsanız bile sistem otomatik STD-XX koduna çevirir.",
-              "Child Safety: Any non-code input is automatically replaced with an anonymous STD-XX ID."
-            )}
-          </p>
+          {isStudent ? (
+            <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+              <span className="font-mono text-xs font-extrabold text-emerald-950">
+                {currentUser.identifier}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {currentUser.consent_code ?? "Veli Onaylı"}
+              </span>
+            </div>
+          ) : (
+            <input
+              type="text"
+              value={studentCode}
+              onChange={(e) => setStudentCode(e.target.value)}
+              placeholder={t(
+                lang,
+                "Boş bırak → otomatik STD-08 atanır",
+                "Leave blank → auto-assigns STD-08"
+              )}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
+            />
+          )}
         </div>
 
         <div>
@@ -180,7 +217,8 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
 
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-700">
-            {t(lang, "Matematik Konusu (Öncelikli)", "Math Topic (Prioritized)")} *
+            {t(lang, "Matematik Konusu (Öncelikli)", "Math Topic (Prioritized)")}{" "}
+            *
           </label>
           <select
             value={topic}
@@ -204,11 +242,13 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
             onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-teal-600 focus:outline-none"
           >
-            {(Object.keys(DIFFICULTY_LABELS) as DifficultyLevel[]).map((key) => (
-              <option key={key} value={key}>
-                {DIFFICULTY_LABELS[key][lang]}
-              </option>
-            ))}
+            {(Object.keys(DIFFICULTY_LABELS) as DifficultyLevel[]).map(
+              (key) => (
+                <option key={key} value={key}>
+                  {DIFFICULTY_LABELS[key][lang]}
+                </option>
+              )
+            )}
           </select>
         </div>
       </div>
@@ -216,23 +256,30 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
       {/* Hint-First Diagnostic Tag Selector */}
       <div>
         <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-          {t(lang, "Takılma Türü Teşhisi (Hint-First Ön Etiket)", "Stuck-Point Diagnostic Tag (Hint-First)")} *
+          {t(
+            lang,
+            "Takılma Türü Teşhisi (Hint-First Ön Etiket)",
+            "Stuck-Point Diagnostic Tag (Hint-First)"
+          )}{" "}
+          *
         </label>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {(Object.keys(STUCK_CATEGORY_LABELS) as StuckCategory[]).map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setStuckCategory(cat)}
-              className={`rounded-lg border px-2.5 py-2 text-center text-[11px] font-semibold transition-colors ${
-                stuckCategory === cat
-                  ? "border-teal-700 bg-teal-700 text-white"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-400"
-              }`}
-            >
-              {STUCK_CATEGORY_LABELS[cat][lang]}
-            </button>
-          ))}
+          {(Object.keys(STUCK_CATEGORY_LABELS) as StuckCategory[]).map(
+            (cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setStuckCategory(cat)}
+                className={`rounded-lg border px-2.5 py-2 text-center text-[11px] font-semibold transition-colors ${
+                  stuckCategory === cat
+                    ? "border-teal-700 bg-teal-700 text-white"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:border-teal-400"
+                }`}
+              >
+                {STUCK_CATEGORY_LABELS[cat][lang]}
+              </button>
+            )
+          )}
         </div>
       </div>
 
@@ -265,7 +312,8 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
 
       <div>
         <label className="mb-1 block text-xs font-semibold text-slate-700">
-          {t(lang, "Soru Başlığı / Kısa İfade", "Question Title / Equation Summary")} *
+          {t(lang, "Soru Başlığı / Kısa İfade", "Question Title / Equation Summary")}{" "}
+          *
         </label>
         <input
           type="text"
@@ -315,7 +363,7 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
         </label>
         <div
           onClick={() => fileInputRef.current?.click()}
-          className="wf-zone flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center hover:border-teal-500 transition-colors"
+          className="wf-zone flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center transition-colors hover:border-teal-500"
         >
           <input
             ref={fileInputRef}
@@ -332,7 +380,11 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
                 className="mx-auto max-h-36 rounded-lg border border-slate-200 object-contain"
               />
               <span className="text-[11px] font-semibold text-teal-700">
-                {t(lang, "Fotoğraf hazır — değiştirmek için tıkla", "Photo ready — click to replace")}
+                {t(
+                  lang,
+                  "Fotoğraf hazır — değiştirmek için tıkla",
+                  "Photo ready — click to replace"
+                )}
               </span>
             </div>
           ) : (
@@ -361,10 +413,14 @@ export function QuestionUploadForm({ onCreated }: QuestionUploadFormProps) {
 
       <button
         type="submit"
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800 transition-colors"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-teal-800"
       >
         <Send className="h-3.5 w-3.5" />
-        {t(lang, "Soruyu Anonim Olarak Canlı Havuza Gönder", "Submit Anonymously to Live Pool")}
+        {t(
+          lang,
+          "Soruyu Kişisel Hesabıma & Mentor Havuzuna Gönder",
+          "Submit to My Personal Space & Mentor Queue"
+        )}
       </button>
     </form>
   );

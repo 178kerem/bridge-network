@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   CheckCircle2,
@@ -30,21 +31,15 @@ interface MatchingBoardProps {
   onUpdated: () => void;
 }
 
-const TUTORS = [
-  "Kerem Anıl Kol",
-  "Ayça Gökmen",
-  "Şerife Sude Avanoğlu",
-  "Azra Helvacı",
-  "Merve Yılmaz",
-];
-
 const COLUMNS: QuestionStatus[] = ["queue", "matched", "in_session", "solved"];
 
 export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
-  const { lang } = useAppContext();
+  const { lang, currentUser } = useAppContext();
+  const router = useRouter();
   const [viewMode, setViewMode] = useState<"kanban" | "table">("kanban");
   const [topicFilter, setTopicFilter] = useState<TopicKey | "all">("all");
-  const [activeTutor, setActiveTutor] = useState(TUTORS[0]);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const activeTutor = currentUser?.display_name ?? "Kerem Anıl Kol";
   const [asyncDraftQ, setAsyncDraftQ] = useState<QuestionItem | null>(null);
   const [hint1Draft, setHint1Draft] = useState("");
   const [hint2Draft, setHint2Draft] = useState("");
@@ -71,10 +66,27 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
     onUpdated();
   };
 
-  const filtered =
-    topicFilter === "all"
-      ? questions
-      : questions.filter((q) => q.topic === topicFilter);
+  const filtered = questions.filter((q) => {
+    const topicOk = topicFilter === "all" || q.topic === topicFilter;
+    const ownerOk = !onlyMine || q.assigned_tutor === activeTutor;
+    return topicOk && ownerOk;
+  });
+
+  const handleStartLiveForQuestion = (q: QuestionItem) => {
+    if (!currentUser || currentUser.role !== "tutor") return;
+    const roomCode = `KOPRU-Q${q.id}`;
+    dbStore.startHostedLiveSession({
+      room_code: roomCode,
+      question_id: q.id,
+      question_title: q.title,
+      topic: q.topic,
+      tutor: currentUser,
+      target_student_code: q.student_code,
+      delivery_mode: q.delivery_mode ?? "live_45",
+    });
+    onUpdated();
+    router.push(`/room?room=${roomCode}&questionId=${q.id}`);
+  };
 
   const updateQuestion = (
     id: number,
@@ -145,18 +157,24 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={activeTutor}
-            onChange={(e) => setActiveTutor(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium"
-            title="Active Tutor Profile"
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-900">
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>{activeTutor}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setOnlyMine((v) => !v)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+              onlyMine
+                ? "border-teal-700 bg-teal-700 text-white"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
           >
-            {TUTORS.map((name) => (
-              <option key={name} value={name}>
-                {t(lang, "Aktif Mentor:", "Acting Tutor:")} {name}
-              </option>
-            ))}
-          </select>
+            {onlyMine
+              ? t(lang, "Sadece Üstlendiklerim", "My Claimed Only")
+              : t(lang, "Tüm Havuz", "All Pool")}
+          </button>
 
           <select
             value={topicFilter}
@@ -296,13 +314,7 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
                         {col === "matched" && (
                           <button
                             type="button"
-                            onClick={() =>
-                              updateQuestion(
-                                q.id,
-                                "in_session",
-                                q.assigned_tutor ?? activeTutor
-                              )
-                            }
+                            onClick={() => handleStartLiveForQuestion(q)}
                             className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-teal-700 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-teal-800"
                           >
                             <Video className="h-3 w-3" />

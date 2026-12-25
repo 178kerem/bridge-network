@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
 import { MathText } from "@/components/MathText";
+import { RouteGuard } from "@/components/RouteGuard";
 import { PRETEST_QUESTIONS } from "@/data/pretestQuestions";
 import { t, TOPIC_LABELS } from "@/lib/i18n";
 import { dbStore, subscribeDatabase } from "@/lib/store";
@@ -22,11 +23,12 @@ import type {
   SatisfactionResponse,
 } from "@/types";
 
-export default function AssessmentPage() {
-  const { lang } = useAppContext();
+function AssessmentContent() {
+  const { lang, currentUser } = useAppContext();
+  const isStudent = currentUser?.role === "student";
   const [activeTab, setActiveTab] = useState<
     "consent" | "exam" | "sus" | "results"
-  >("consent");
+  >(isStudent ? "exam" : "consent");
 
   // Strictly Anonymized Parental Consent Gate (Zero plaintext PII stored or displayed)
   const [studentCodeInput, setStudentCodeInput] = useState("");
@@ -65,15 +67,51 @@ export default function AssessmentPage() {
   const [satisfaction, setSatisfaction] = useState<SatisfactionResponse[]>([]);
 
   const loadAll = () => {
-    setConsents(dbStore.listConsents());
+    const allConsents = dbStore.listConsents();
+    setConsents(allConsents);
     setAssessments(dbStore.listAssessments());
     setSatisfaction(dbStore.listSatisfaction());
+
+    if (currentUser?.role === "student") {
+      setSusRole("student");
+      setSusCode(currentUser.identifier);
+      const myConsent = allConsents.find(
+        (c) => c.student_code === currentUser.identifier
+      );
+      if (myConsent) {
+        setVerifiedConsent(myConsent);
+      } else if (currentUser.consent_code) {
+        setVerifiedConsent({
+          id: 0,
+          consent_code: currentUser.consent_code,
+          student_code: currentUser.identifier,
+          grade: currentUser.grade ?? "12. Sınıf / YKS",
+          guardian_verified_hash:
+            currentUser.guardian_verified_hash ?? "VERIFIED (PII Gizli)",
+          accepted_safety_rules: true,
+          accepted_small_group: true,
+          accepted_privacy: true,
+          signed_at: currentUser.created_at,
+        });
+      }
+    }
   };
 
   useEffect(() => {
     loadAll();
     return subscribeDatabase(loadAll);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser]);
+
+  const scopedConsents = isStudent && currentUser
+    ? consents.filter((c) => c.student_code === currentUser.identifier)
+    : consents;
+  const scopedAssessments = isStudent && currentUser
+    ? assessments.filter((a) => a.student_code === currentUser.identifier)
+    : assessments;
+  const scopedSatisfaction = isStudent && currentUser
+    ? satisfaction.filter((s) => s.participant_code === currentUser.identifier)
+    : satisfaction;
 
   const handleConsentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,14 +272,16 @@ export default function AssessmentPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={exportAssessmentsCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5" />
-            {t(lang, "Anonim CSV İndir", "Export Anon CSV")}
-          </button>
+          {!isStudent && (
+            <button
+              type="button"
+              onClick={exportAssessmentsCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t(lang, "Anonim CSV İndir", "Export Anon CSV")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
@@ -305,7 +345,17 @@ export default function AssessmentPage() {
           }`}
         >
           <ClipboardCheck className="h-3.5 w-3.5" />
-          {t(lang, `4. Anonim Sonuçlar (${assessments.length})`, `4. Anon Results (${assessments.length})`)}
+          {isStudent
+            ? t(
+                lang,
+                `4. Kişisel Sonuçlarım (${scopedAssessments.length})`,
+                `4. My Results (${scopedAssessments.length})`
+              )
+            : t(
+                lang,
+                `4. Anonim Sonuçlar (${scopedAssessments.length})`,
+                `4. Anon Results (${scopedAssessments.length})`
+              )}
         </button>
       </div>
 
@@ -472,7 +522,7 @@ export default function AssessmentPage() {
               )}
             </p>
             <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-              {consents.map((c) => (
+              {scopedConsents.map((c) => (
                 <div
                   key={c.id}
                   className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs space-y-1"
@@ -669,8 +719,9 @@ export default function AssessmentPage() {
                 </label>
                 <select
                   value={susRole}
+                  disabled={isStudent}
                   onChange={(e) => setSusRole(e.target.value as "student" | "tutor")}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100"
                 >
                   <option value="student">{t(lang, "Lise Öğrencisi (Anonim)", "High School Student (Anon)")}</option>
                   <option value="tutor">{t(lang, "Üniversiteli Mentor", "University Tutor")}</option>
@@ -683,9 +734,10 @@ export default function AssessmentPage() {
                 <input
                   type="text"
                   value={susCode}
+                  readOnly={isStudent}
                   onChange={(e) => setSusCode(e.target.value)}
                   placeholder="STD-07 / TUT-02"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs read-only:bg-slate-100"
                 />
               </div>
             </div>
@@ -785,7 +837,7 @@ export default function AssessmentPage() {
               {t(lang, "Kayıtlı Anonim Memnuniyet & SUS Yanıtları", "Recorded Anonymized Satisfaction & SUS Responses")}
             </h2>
             <div className="space-y-3">
-              {satisfaction.map((item) => (
+              {scopedSatisfaction.map((item) => (
                 <div
                   key={item.id}
                   className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-1.5"
@@ -842,14 +894,16 @@ export default function AssessmentPage() {
                   )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={exportAssessmentsCsv}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                <Download className="h-3.5 w-3.5" />
-                CSV / Excel
-              </button>
+              {!isStudent && (
+                <button
+                  type="button"
+                  onClick={exportAssessmentsCsv}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  CSV / Excel
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -865,7 +919,7 @@ export default function AssessmentPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {assessments.map((s) => (
+                  {scopedAssessments.map((s) => (
                     <tr key={s.id} className="hover:bg-slate-50">
                       <td className="px-3 py-2.5 font-mono font-bold text-slate-900">
                         {s.student_code}{" "}
@@ -906,5 +960,17 @@ export default function AssessmentPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AssessmentPage() {
+  return (
+    <RouteGuard
+      allowedRoles={["student", "tutor"]}
+      pageTitleTr="Veli İzni, Pre/Post-Test ve SUS"
+      pageTitleEn="Consent, Pre/Post-Test & SUS"
+    >
+      <AssessmentContent />
+    </RouteGuard>
   );
 }

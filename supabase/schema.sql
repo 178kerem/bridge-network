@@ -23,8 +23,52 @@ create table if not exists public.questions (
 );
 
 -- Safe migration if upgrading an existing Supabase database
+alter table public.questions add column if not exists owner_id text;
 alter table public.questions add column if not exists delivery_mode text not null default 'live_45';
 alter table public.questions add column if not exists async_hint_card jsonb;
+
+-- 9. Per-User Accounts (Zero-PII Student STD-XX & University Tutor accounts)
+create table if not exists public.accounts (
+  id text primary key,
+  role text not null check (role in ('student', 'tutor')),
+  identifier text not null unique,
+  display_name text not null,
+  password_hash text not null,
+  grade text,
+  department text,
+  consent_code text,
+  guardian_verified_hash text,
+  completed_sheets jsonb not null default '[]'::jsonb,
+  streak_days integer not null default 1,
+  created_at timestamptz not null default now()
+);
+
+-- 10. Mentor-Hosted Live Classroom Sessions
+create table if not exists public.live_sessions (
+  room_code text primary key,
+  question_id bigint references public.questions(id) on delete cascade,
+  question_title text not null,
+  topic text not null,
+  tutor_id text not null,
+  tutor_name text not null,
+  target_student_code text,
+  delivery_mode text not null default 'live_45',
+  status text not null default 'active' check (status in ('active', 'ended')),
+  started_at timestamptz not null default now()
+);
+
+-- 11. Per-User Real-Time Notifications
+create table if not exists public.notifications (
+  id text primary key,
+  recipient_id text not null,
+  title_tr text not null,
+  title_en text not null,
+  body_tr text not null,
+  body_en text not null,
+  href text not null default '/',
+  read boolean not null default false,
+  created_at timestamptz not null default now()
+);
 
 -- 2. Per-Question Dedicated Whiteboards & Safe Chat (1 board per question!)
 create table if not exists public.question_boards (
@@ -124,6 +168,9 @@ alter table public.assessments enable row level security;
 alter table public.attendance enable row level security;
 alter table public.satisfaction enable row level security;
 alter table public.survey_topics enable row level security;
+alter table public.accounts enable row level security;
+alter table public.live_sessions enable row level security;
+alter table public.notifications enable row level security;
 
 drop policy if exists "pilot_public_all" on public.questions;
 drop policy if exists "pilot_public_all" on public.question_boards;
@@ -133,6 +180,9 @@ drop policy if exists "pilot_public_all" on public.assessments;
 drop policy if exists "pilot_public_all" on public.attendance;
 drop policy if exists "pilot_public_all" on public.satisfaction;
 drop policy if exists "pilot_public_all" on public.survey_topics;
+drop policy if exists "pilot_public_all" on public.accounts;
+drop policy if exists "pilot_public_all" on public.live_sessions;
+drop policy if exists "pilot_public_all" on public.notifications;
 
 create policy "pilot_public_all" on public.questions for all using (true) with check (true);
 create policy "pilot_public_all" on public.question_boards for all using (true) with check (true);
@@ -142,6 +192,9 @@ create policy "pilot_public_all" on public.assessments for all using (true) with
 create policy "pilot_public_all" on public.attendance for all using (true) with check (true);
 create policy "pilot_public_all" on public.satisfaction for all using (true) with check (true);
 create policy "pilot_public_all" on public.survey_topics for all using (true) with check (true);
+create policy "pilot_public_all" on public.accounts for all using (true) with check (true);
+create policy "pilot_public_all" on public.live_sessions for all using (true) with check (true);
+create policy "pilot_public_all" on public.notifications for all using (true) with check (true);
 
 -- Enable Realtime replication for live multi-device updates
 do $$
@@ -182,5 +235,20 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.survey_topics;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.accounts;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.live_sessions;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.notifications;
 exception when duplicate_object then null;
 end $$;

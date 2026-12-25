@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -17,6 +18,7 @@ import { useAppContext } from "@/components/AppProvider";
 import { MathText } from "@/components/MathText";
 import { LEARNING_SHEETS } from "@/data/learningSheets";
 import { DIFFICULTY_LABELS, t } from "@/lib/i18n";
+import { dbStore } from "@/lib/store";
 
 function TopicVisualDiagram({
   topicId,
@@ -144,7 +146,7 @@ function TopicVisualDiagram({
 }
 
 export default function MaterialsPage() {
-  const { lang } = useAppContext();
+  const { lang, currentUser, refreshUser } = useAppContext();
   const [activeSheetId, setActiveSheetId] = useState<
     "functions" | "quadratics" | "polynomials"
   >("functions");
@@ -153,6 +155,16 @@ export default function MaterialsPage() {
 
   const sheet =
     LEARNING_SHEETS.find((s) => s.id === activeSheetId) ?? LEARNING_SHEETS[0];
+
+  const isCompleted = Boolean(
+    currentUser?.completed_sheets.includes(sheet.id)
+  );
+
+  const handleToggleSheetDone = () => {
+    if (!currentUser) return;
+    dbStore.toggleCompletedSheet(currentUser.id, sheet.id);
+    refreshUser();
+  };
 
   const getStep = (problemId: string) =>
     revealAllForPrint ? 3 : revealMap[problemId] ?? 0;
@@ -224,22 +236,55 @@ export default function MaterialsPage() {
       </div>
 
       {/* Topic Selector Tabs */}
-      <div className="no-print flex flex-wrap gap-2">
-        {LEARNING_SHEETS.map((s) => (
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {LEARNING_SHEETS.map((s) => {
+            const done = Boolean(currentUser?.completed_sheets.includes(s.id));
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setActiveSheetId(s.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
+                  activeSheetId === s.id
+                    ? "border-teal-700 bg-teal-700 text-white shadow-xs"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {done && (
+                  <CheckCircle2
+                    className={`h-3.5 w-3.5 ${
+                      activeSheetId === s.id ? "text-emerald-200" : "text-emerald-600"
+                    }`}
+                  />
+                )}
+                #{s.priorityRank}{" "}
+                {lang === "tr" ? s.titleTr.split(" —")[0] : s.titleEn.split(" —")[0]}
+              </button>
+            );
+          })}
+        </div>
+
+        {currentUser && (
           <button
-            key={s.id}
             type="button"
-            onClick={() => setActiveSheetId(s.id)}
-            className={`rounded-xl border px-4 py-2 text-xs font-bold transition-colors ${
-              activeSheetId === s.id
-                ? "border-teal-700 bg-teal-700 text-white shadow-xs"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            onClick={handleToggleSheetDone}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+              isCompleted
+                ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
-            #{s.priorityRank}{" "}
-            {lang === "tr" ? s.titleTr.split(" —")[0] : s.titleEn.split(" —")[0]}
+            <CheckCircle2
+              className={`h-4 w-4 ${
+                isCompleted ? "text-emerald-600" : "text-slate-400"
+              }`}
+            />
+            {isCompleted
+              ? t(lang, "Tamamlandı (Profiline Kayıtlı)", "Completed (Saved)")
+              : t(lang, "Bu Föyü Tamamladım", "Mark Sheet Completed")}
           </button>
-        ))}
+        )}
       </div>
 
       {/* Sheet Document Container */}

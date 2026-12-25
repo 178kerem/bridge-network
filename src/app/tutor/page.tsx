@@ -5,12 +5,13 @@ import { Kanban, Layers, Wallet } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
 import { MatchingBoard } from "@/components/MatchingBoard";
 import { RewardWallet } from "@/components/RewardWallet";
+import { RouteGuard } from "@/components/RouteGuard";
 import { t } from "@/lib/i18n";
 import { dbStore, subscribeDatabase } from "@/lib/store";
 import type { QuestionItem, WalletTransaction } from "@/types";
 
-export default function TutorHubPage() {
-  const { lang } = useAppContext();
+function TutorHubContent() {
+  const { lang, currentUser } = useAppContext();
   const [tab, setTab] = useState<"both" | "wallet" | "board">("both");
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
@@ -29,7 +30,10 @@ export default function TutorHubPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 border border-indigo-200">
+            👨‍🏫 {currentUser?.display_name} • {currentUser?.department ?? "Mentor"}
+          </span>
+          <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900">
             {t(
               lang,
               "Mentor Çalışma Alanı: Anonim Eşleştirme Panosu & Sürdürülebilirlik Modeli",
@@ -39,8 +43,8 @@ export default function TutorHubPage() {
           <p className="text-xs text-slate-600">
             {t(
               lang,
-              "Soru takip panosu (Faz 1 aktif pilot) ve Vakıf/Sponsor Teşvik Cüzdanı (Faz 2 sürdürülebilirlik prototipi) tek çalışma alanında.",
-              "Question tracking board (Phase 1 active pilot) and Foundation/Sponsor Reward Wallet (Phase 2 sustainability prototype)."
+              "Sadece üniversiteli mentor hesaplarına açıktır. Soruları üstlenin, canlı ders başlatın veya aynı gün Hint-First çözüm kartı yayınlayın.",
+              "Restricted to verified university mentors. Claim questions, host live sessions, or publish same-day Hint-First cards."
             )}
           </p>
         </div>
@@ -49,7 +53,11 @@ export default function TutorHubPage() {
           {[
             { id: "both" as const, icon: Layers, label: t(lang, "Tümü", "Combined") },
             { id: "board" as const, icon: Kanban, label: t(lang, "Soru Panosu", "Board Only") },
-            { id: "wallet" as const, icon: Wallet, label: t(lang, "Gönüllülük & Cüzdan", "Wallet Model") },
+            {
+              id: "wallet" as const,
+              icon: Wallet,
+              label: t(lang, "Gönüllülük & Cüzdan", "Wallet Model"),
+            },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -80,5 +88,17 @@ export default function TutorHubPage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function TutorHubPage() {
+  return (
+    <RouteGuard
+      allowedRoles={["tutor"]}
+      pageTitleTr="Mentor Çalışma Alanı"
+      pageTitleEn="Tutor Workspace"
+    >
+      <TutorHubContent />
+    </RouteGuard>
   );
 }

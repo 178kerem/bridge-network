@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
+import { RouteGuard } from "@/components/RouteGuard";
 import { t } from "@/lib/i18n";
 import { dbStore, subscribeDatabase } from "@/lib/store";
 import type {
@@ -30,7 +31,7 @@ import type {
   SurveyTopic,
 } from "@/types";
 
-export default function AnalyticsPage() {
+function AnalyticsContent() {
   const { lang } = useAppContext();
   const [topics, setTopics] = useState<SurveyTopic[]>([]);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
@@ -949,5 +950,17 @@ export default function AnalyticsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AnalyticsPage() {
+  return (
+    <RouteGuard
+      allowedRoles={["tutor"]}
+      pageTitleTr="Anket & Etki Analitiği"
+      pageTitleEn="Survey & Impact Analytics"
+    >
+      <AnalyticsContent />
+    </RouteGuard>
   );
 }
