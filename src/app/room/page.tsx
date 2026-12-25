@@ -521,8 +521,8 @@ function LiveRoomContent() {
           setLiveStatusNote(
             t(
               lang,
-              "Çocuk Güvenliği küçük grup limiti (1 Mentor : maks. 3 Öğrenci) dolu.",
-              "Child Safety small-group limit (1 Tutor : max 3 Students) reached."
+              "Sınıf katılımcı limiti (1 Mentor : maks. 12 Öğrenci) dolu.",
+              "Classroom participant limit (1 Tutor : max 12 Students) reached."
             )
           );
           transport.destroy();
@@ -1525,7 +1525,7 @@ function LiveRoomContent() {
                 {t(lang, "Sabitlenen Anonim Soru", "Pinned Anonymized Question")}
               </h2>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700">
-                <Users className="h-3 w-3" /> 1:3
+                <Users className="h-3 w-3" /> 1:12
               </span>
             </div>
 
@@ -1804,18 +1804,39 @@ function LiveRoomContent() {
                 <h3 className="mt-1 text-sm font-bold text-slate-900">
                   {t(
                     lang,
-                    "Odaya Davet Edilecek Öğrencileri Seç (Maks. 3)",
-                    "Select Students to Invite (Max 3)"
+                    "Odaya Davet Edilecek Öğrencileri Seç (Maks. 12)",
+                    "Select Students to Invite (Max 12)"
                   )}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setInviteModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedInviteCodes(
+                      selectedInviteCodes.length ===
+                        Math.min(registeredStudents.length, MAX_STUDENTS_PER_GROUP)
+                        ? []
+                        : registeredStudents
+                            .slice(0, MAX_STUDENTS_PER_GROUP)
+                            .map((s) => s.identifier)
+                    )
+                  }
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100"
+                >
+                  {selectedInviteCodes.length ===
+                  Math.min(registeredStudents.length, MAX_STUDENTS_PER_GROUP)
+                    ? t(lang, "Temizle", "Clear")
+                    : t(lang, "Tümünü Seç", "Select All")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInviteModalOpen(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             <div className="max-h-52 grid grid-cols-2 gap-2 overflow-y-auto pr-1">

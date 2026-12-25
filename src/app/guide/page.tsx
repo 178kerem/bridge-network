@@ -82,9 +82,9 @@ export default function QuickStartGuidePage() {
       titleTr: "Soruya Özel Tahtada Canlı Oda Başlat",
       titleEn: "Start Live Room on Question's Board",
       descTr:
-        "'Tahtaya Gir' de, 'Canlı Ders Başlat (Mentor)' ile KOPRU-XXXX oda kodunu aç ve davet linkini küçük gruba (1:2–3) ilet.",
+        "'Tahtaya Gir' de, 'Canlı Ders Başlat (Mentor)' ile KOPRU-XXXX oda kodunu aç ve davet linkini veya bildirimini gruba (1 Mentor : maks. 12 Öğrenci) ilet.",
       descEn:
-        "Open the question's dedicated board, start a KOPRU-XXXX live room, and share the invite link (max 1:3 group).",
+        "Open the question's dedicated board, start a KOPRU-XXXX live room, and share the invite link or notification (1 Tutor : max 12 Students).",
       href: "/room",
     },
     {

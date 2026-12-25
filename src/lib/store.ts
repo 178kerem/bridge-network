@@ -1021,7 +1021,7 @@ export const dbStore = {
     }
     const uniqueCodes = Array.from(
       new Set(input.studentCodes.map((c) => sanitizeStudentCode(c)))
-    ).slice(0, 3);
+    ).slice(0, 12);
     if (uniqueCodes.length === 0) {
       return { ok: false, error: "En az 1 öğrenci seçmelisiniz." };
     }

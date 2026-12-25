@@ -126,7 +126,7 @@ export type LivePacket =
       type: "room_full";
     };
 
-export const MAX_STUDENTS_PER_GROUP = 3;
+export const MAX_STUDENTS_PER_GROUP = 12;
 
 export function generateRoomCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);

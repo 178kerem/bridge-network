@@ -175,7 +175,7 @@ export function RewardWallet({ transactions }: RewardWalletProps) {
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900">{stats.sessions}</div>
           <div className="mt-1 text-[11px] text-slate-500">
-            {t(lang, "45 dk • 1:2–3 küçük grup", "45 min • 1:2–3 small group")}
+            {t(lang, "45 dk • maks. 12 öğrenci (1:12)", "45 min • max 12 students (1:12)")}
           </div>
         </div>
 
