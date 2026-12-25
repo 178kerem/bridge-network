@@ -7,4 +7,5 @@ data/*.db-shm
 .DS_Store
 *.log
 *.tsbuildinfo
+.env*.local
 GEMINI.md

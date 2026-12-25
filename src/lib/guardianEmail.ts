@@ -6,11 +6,19 @@ const EMAILJS_RUNTIME_KEY = "kopru_agi_emailjs_cfg_v1";
 const EMAILJS_SEND_URL = "https://api.emailjs.com/api/v1.0/email/send";
 const OTP_SALT = "guardian-email-otp-v2";
 
+// Public client-side EmailJS identifiers for Bridge Network guardian OTP delivery.
+// (EmailJS Public Key is designed for browser-side use; no private key or SMTP password is stored.)
+const DEFAULT_EMAILJS_CONFIG = {
+  serviceId: "service_tvodaix",
+  templateId: "template_nyw2sdn",
+  publicKey: "Q17svSeYrN3DQH3mf",
+};
+
 export interface EmailJsConfig {
   serviceId: string;
   templateId: string;
   publicKey: string;
-  source: "env" | "runtime" | "none";
+  source: "env" | "runtime" | "default" | "none";
 }
 
 export function getEmailJsConfig(): EmailJsConfig {
@@ -48,6 +56,17 @@ export function getEmailJsConfig(): EmailJsConfig {
     } catch {
       // Ignore malformed config
     }
+  }
+
+  if (
+    DEFAULT_EMAILJS_CONFIG.serviceId &&
+    DEFAULT_EMAILJS_CONFIG.templateId &&
+    DEFAULT_EMAILJS_CONFIG.publicKey
+  ) {
+    return {
+      ...DEFAULT_EMAILJS_CONFIG,
+      source: "default",
+    };
   }
 
   return { serviceId: "", templateId: "", publicKey: "", source: "none" };
