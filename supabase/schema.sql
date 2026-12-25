@@ -210,6 +210,11 @@ create policy "pilot_public_all" on public.live_sessions for all using (true) wi
 create policy "pilot_public_all" on public.notifications for all using (true) with check (true);
 create policy "pilot_public_all" on public.mentor_invites for all using (true) with check (true);
 
+-- Grant PostgREST API access for anon & authenticated roles (required on modern Supabase Postgres)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+
 -- Enable Realtime replication for live multi-device updates
 do $$
 begin

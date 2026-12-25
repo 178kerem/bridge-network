@@ -206,7 +206,7 @@ export function subscribeDatabase(listener: () => void): () => void {
 export function getCloudSyncInfo(): {
   status: CloudSyncStatus;
   error: string;
-  source: "env" | "runtime" | "none";
+  source: "env" | "runtime" | "default" | "none";
 } {
   return {
     status: currentCloudStatus,
@@ -783,7 +783,8 @@ export const dbStore = {
       void supabase.from("accounts").upsert(newUser).then(() => {});
       void supabase
         .from("parental_consents")
-        .insert({
+        .upsert({
+          id: newConsent.id,
           consent_code: newConsent.consent_code,
           student_code: newConsent.student_code,
           grade: newConsent.grade,
@@ -791,6 +792,7 @@ export const dbStore = {
           accepted_safety_rules: true,
           accepted_small_group: true,
           accepted_privacy: true,
+          signed_at: newConsent.signed_at,
         })
         .then(() => {});
       void supabase.from("attendance").upsert(newAttendance).then(() => {});
@@ -1342,7 +1344,8 @@ export const dbStore = {
     if (supabase) {
       void supabase
         .from("questions")
-        .insert({
+        .upsert({
+          id: created.id,
           owner_id: created.owner_id,
           student_code: created.student_code,
           grade: created.grade,
@@ -1356,6 +1359,7 @@ export const dbStore = {
           status: created.status,
           assigned_tutor: created.assigned_tutor,
           session_link: created.session_link,
+          created_at: created.created_at,
         })
         .then(() => {
           void pullAllFromSupabase().catch(() => {});
@@ -1512,7 +1516,7 @@ export const dbStore = {
     if (supabase) {
       void supabase
         .from("wallet_transactions")
-        .insert({ ...input })
+        .upsert(created)
         .then(() => {});
     }
 
@@ -1618,15 +1622,7 @@ export const dbStore = {
     if (supabase) {
       void supabase
         .from("parental_consents")
-        .insert({
-          consent_code: created.consent_code,
-          student_code: created.student_code,
-          grade: created.grade,
-          guardian_verified_hash: created.guardian_verified_hash,
-          accepted_safety_rules: true,
-          accepted_small_group: true,
-          accepted_privacy: true,
-        })
+        .upsert(created)
         .then(() => {});
       if (!hasAttendance) {
         void supabase
@@ -1684,18 +1680,7 @@ export const dbStore = {
     if (supabase) {
       void supabase
         .from("assessments")
-        .insert({
-          consent_id: created.consent_id,
-          student_code: created.student_code,
-          grade: created.grade,
-          test_type: created.test_type,
-          total_score: created.total_score,
-          total_questions: created.total_questions,
-          functions_score: created.functions_score,
-          polynomials_score: created.polynomials_score,
-          quadratics_score: created.quadratics_score,
-          answers_json: created.answers_json,
-        })
+        .upsert(created)
         .then(() => {});
     }
 
@@ -1761,16 +1746,7 @@ export const dbStore = {
     if (supabase) {
       void supabase
         .from("satisfaction")
-        .insert({
-          respondent_role: created.respondent_role,
-          participant_code: created.participant_code,
-          confidence_rating: created.confidence_rating,
-          clarity_rating: created.clarity_rating,
-          whiteboard_rating: created.whiteboard_rating,
-          overall_rating: created.overall_rating,
-          sus_score: created.sus_score,
-          feedback_note: created.feedback_note,
-        })
+        .upsert(created)
         .then(() => {});
     }
 
