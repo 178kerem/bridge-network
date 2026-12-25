@@ -1,6 +1,7 @@
 "use client";
 
 import type { QuestionItem } from "@/types";
+import { hashSecret } from "./authCrypto";
 
 export type BoardToolType = "pen" | "highlighter" | "line" | "eraser";
 export type BoardGridType = "cartesian" | "square" | "blank";
@@ -50,6 +51,13 @@ export interface RoomParticipant {
   peerId: string;
   displayCode: string;
   role: "tutor" | "student";
+  voiceActive?: boolean;
+}
+
+export interface RemoteAudioFeed {
+  peerId: string;
+  displayCode: string;
+  stream: MediaStream;
 }
 
 export type LivePacket =
@@ -58,11 +66,15 @@ export type LivePacket =
       peerId: string;
       displayCode: string;
       role: "tutor" | "student";
+      roomKey: string;
+      accountId?: string;
+      consentCode?: string;
     }
   | {
       type: "roster_update";
       participants: RoomParticipant[];
       allowStudentDraw: boolean;
+      roomLocked?: boolean;
     }
   | {
       type: "full_state";
@@ -70,6 +82,7 @@ export type LivePacket =
       questionId: number;
       question?: QuestionItem | null;
       allowStudentDraw: boolean;
+      roomLocked?: boolean;
       participants: RoomParticipant[];
       chat: LiveChatMessage[];
     }
@@ -98,6 +111,18 @@ export type LivePacket =
       timestamp: string;
     }
   | {
+      type: "force_mute";
+      byTutor: string;
+    }
+  | {
+      type: "room_lock_change";
+      locked: boolean;
+    }
+  | {
+      type: "auth_rejected";
+      reason: "invalid_key" | "room_locked" | "missing_consent";
+    }
+  | {
       type: "room_full";
     };
 
@@ -108,14 +133,42 @@ export function generateRoomCode(): string {
   return `KOPRU-${num}`;
 }
 
+export function generateRoomKey(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let raw = "";
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < 8; i++) {
+      raw += alphabet[bytes[i] % alphabet.length];
+    }
+  } else {
+    for (let i = 0; i < 8; i++) {
+      raw += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}
+
 export function normalizeRoomCode(input: string): string {
   const cleaned = input.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
   if (!cleaned) return "";
   return cleaned.startsWith("KOPRU-") ? cleaned : `KOPRU-${cleaned}`;
 }
 
-function roomCodeToPeerId(roomCode: string): string {
-  return `kopru-agi-live-${roomCode.toLowerCase().replace(/[^a-z0-9-]/g, "")}`;
+export function normalizeRoomKey(input: string): string {
+  const cleaned = input.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (cleaned.length <= 4) return cleaned;
+  return `${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
+}
+
+/**
+ * Derives an unguessable PeerJS host ID from BOTH roomCode AND cryptographic roomKey.
+ * External callers without the site-issued roomKey cannot discover or dial the room.
+ */
+function roomCodeToPeerId(roomCode: string, roomKey: string): string {
+  const keySig = hashSecret(`${roomCode}:${normalizeRoomKey(roomKey)}`, "kopru-room-key").slice(3, 11);
+  return `kopru-agi-sec-${roomCode.toLowerCase().replace(/[^a-z0-9-]/g, "")}-${keySig}`;
 }
 
 /**
@@ -150,6 +203,8 @@ export interface LiveSessionCallbacks {
   ) => void;
   onPacket: (packet: LivePacket, fromPeerId?: string) => void;
   onPeerDisconnected?: (peerId: string) => void;
+  onRemoteStreamsChange?: (feeds: RemoteAudioFeed[]) => void;
+  onVoiceError?: (message: string) => void;
 }
 
 interface DataConnLike {
@@ -160,10 +215,28 @@ interface DataConnLike {
   on: (event: string, cb: (...args: unknown[]) => void) => void;
 }
 
+interface MediaConnLike {
+  peer: string;
+  metadata?: {
+    roomKey?: string;
+    displayCode?: string;
+    role?: "tutor" | "student";
+    consentCode?: string;
+  };
+  answer: (stream?: MediaStream) => void;
+  close: () => void;
+  on: (event: string, cb: (...args: unknown[]) => void) => void;
+}
+
 interface PeerLike {
   id: string;
   on: (event: string, cb: (...args: unknown[]) => void) => void;
   connect: (id: string, opts?: Record<string, unknown>) => DataConnLike;
+  call: (
+    id: string,
+    stream: MediaStream,
+    opts?: Record<string, unknown>
+  ) => MediaConnLike;
   destroy: () => void;
 }
 
@@ -179,18 +252,27 @@ const PEER_CONFIG = {
 };
 
 /**
- * Hybrid WebRTC (PeerJS P2P) + same-browser BroadcastChannel + localStorage event bridge.
- * Guarantees instant sync across tabs on the same machine AND cross-device P2P over HTTPS.
+ * In-site, zero-external-redirect WebRTC transport for BOTH Whiteboard DataChannel AND
+ * Camera-Off Voice Audio (`MediaConnection`), protected by a cryptographic `roomKey`
+ * and Mentor-controlled room lock.
  */
 export class LiveRoomTransport {
   private peer: PeerLike | null = null;
   private hostConn: DataConnLike | null = null;
   private guestConns = new Map<string, DataConnLike>();
+  private mediaConns = new Map<string, MediaConnLike>();
+  private remoteFeeds = new Map<string, RemoteAudioFeed>();
+  private localAudioStream: MediaStream | null = null;
   private bc: BroadcastChannel | null = null;
   private storageListener: ((e: StorageEvent) => void) | null = null;
   private localId: string;
   private role: "tutor" | "student";
   private roomCode: string;
+  private roomKey: string;
+  private roomLocked = false;
+  private displayCode = "";
+  private accountId = "";
+  private consentCode = "";
   private callbacks: LiveSessionCallbacks;
   private destroyed = false;
   private seenPacketIds = new Set<string>();
@@ -201,16 +283,32 @@ export class LiveRoomTransport {
   constructor(
     role: "tutor" | "student",
     roomCode: string,
+    roomKey: string,
     callbacks: LiveSessionCallbacks
   ) {
     this.role = role;
     this.roomCode = normalizeRoomCode(roomCode);
+    this.roomKey = normalizeRoomKey(roomKey);
     this.callbacks = callbacks;
     this.localId = `${role}-${Math.random().toString(36).slice(2, 9)}`;
   }
 
   getLocalPeerId(): string {
     return this.peer?.id || this.localId;
+  }
+
+  getRoomKey(): string {
+    return this.roomKey;
+  }
+
+  setRoomLocked(locked: boolean): void {
+    if (this.role !== "tutor") return;
+    this.roomLocked = locked;
+    this.sendToPeers({ type: "room_lock_change", locked });
+  }
+
+  private emitRemoteFeeds() {
+    this.callbacks.onRemoteStreamsChange?.(Array.from(this.remoteFeeds.values()));
   }
 
   private emitStatus(detail?: string) {
@@ -226,7 +324,7 @@ export class LiveRoomTransport {
 
   private handleIncoming(packet: LivePacket, fromPeerId?: string) {
     if (this.destroyed) return;
-    // Deduplicate packets that may arrive via both BroadcastChannel and PeerJS in same browser
+
     if (packet.type === "board_patch") {
       if (this.seenPacketIds.has(packet.packetId)) return;
       this.seenPacketIds.add(packet.packetId);
@@ -244,6 +342,28 @@ export class LiveRoomTransport {
       this.seenPacketIds.add(packet.id);
     }
 
+    // Host-side cryptographic key & room lock enforcement on join_announce
+    if (this.role === "tutor" && packet.type === "join_announce") {
+      if (normalizeRoomKey(packet.roomKey) !== this.roomKey) {
+        if (fromPeerId) {
+          this.sendToPeer(fromPeerId, {
+            type: "auth_rejected",
+            reason: "invalid_key",
+          });
+        }
+        return;
+      }
+      if (this.roomLocked) {
+        if (fromPeerId) {
+          this.sendToPeer(fromPeerId, {
+            type: "auth_rejected",
+            reason: "room_locked",
+          });
+        }
+        return;
+      }
+    }
+
     if (this.role === "student" && packet.type === "full_state") {
       this.localReady = true;
       if (this.retryTimer) {
@@ -253,10 +373,15 @@ export class LiveRoomTransport {
       this.emitStatus();
     }
 
+    if (this.role === "student" && packet.type === "force_mute") {
+      this.setMicrophoneMuted(true);
+    }
+
     this.callbacks.onPacket(packet, fromPeerId);
   }
 
   private broadcastLocal(packet: LivePacket) {
+    const channelSig = hashSecret(`${this.roomCode}:${this.roomKey}`, "bc-sig").slice(3, 11);
     const envelope = {
       senderId: this.localId,
       roomCode: this.roomCode,
@@ -267,22 +392,137 @@ export class LiveRoomTransport {
     try {
       if (typeof window !== "undefined" && window.localStorage) {
         window.localStorage.setItem(
-          `kopru_agi_signal_${this.roomCode}`,
+          `kopru_agi_signal_${this.roomCode}_${channelSig}`,
           JSON.stringify(envelope)
         );
       }
     } catch {
-      // Ignore quota errors on local signal mirror
+      // Ignore quota errors
     }
   }
 
-  async connect(displayCode: string): Promise<void> {
+  private wireMediaCall(call: MediaConnLike, remoteLabel: string) {
+    this.mediaConns.set(call.peer, call);
+    call.on("stream", (rawStream: unknown) => {
+      const stream = rawStream as MediaStream;
+      if (!stream) return;
+      this.remoteFeeds.set(call.peer, {
+        peerId: call.peer,
+        displayCode: remoteLabel,
+        stream,
+      });
+      this.emitRemoteFeeds();
+    });
+    call.on("close", () => {
+      this.mediaConns.delete(call.peer);
+      this.remoteFeeds.delete(call.peer);
+      this.emitRemoteFeeds();
+    });
+    call.on("error", () => {
+      this.mediaConns.delete(call.peer);
+      this.remoteFeeds.delete(call.peer);
+      this.emitRemoteFeeds();
+    });
+  }
+
+  /**
+   * Starts in-site, camera-off WebRTC microphone audio directly inside /room.
+   * No third-party conference site or external link is ever used.
+   */
+  async startVoice(): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      return {
+        ok: false,
+        error: "Tarayıcınız yerleşik sesli görüşme (WebRTC mikrofon) desteklemiyor.",
+      };
+    }
+
+    try {
+      // Strict Child Safety: video is ALWAYS false — camera permission is never requested!
+      if (!this.localAudioStream) {
+        this.localAudioStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      }
+
+      if (this.peer && this.localAudioStream) {
+        const hostPeerId = roomCodeToPeerId(this.roomCode, this.roomKey);
+        if (this.role === "student") {
+          const call = this.peer.call(hostPeerId, this.localAudioStream, {
+            metadata: {
+              roomKey: this.roomKey,
+              displayCode: this.displayCode,
+              role: "student",
+              consentCode: this.consentCode,
+            },
+          });
+          this.wireMediaCall(call, "Mentor");
+        } else {
+          // Tutor dials all already-connected P2P students so voice connects immediately
+          this.guestConns.forEach((_, peerId) => {
+            if (!this.mediaConns.has(peerId) && this.localAudioStream && this.peer) {
+              const call = this.peer.call(peerId, this.localAudioStream, {
+                metadata: {
+                  roomKey: this.roomKey,
+                  displayCode: this.displayCode,
+                  role: "tutor",
+                },
+              });
+              this.wireMediaCall(call, "Öğrenci");
+            }
+          });
+        }
+      }
+
+      return { ok: true };
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? `Mikrofon izni alınamadı: ${err.message}`
+          : "Mikrofon izni reddedildi. Tarayıcı izinlerinden mikrofonu açın.";
+      this.callbacks.onVoiceError?.(msg);
+      return { ok: false, error: msg };
+    }
+  }
+
+  setMicrophoneMuted(muted: boolean): void {
+    if (!this.localAudioStream) return;
+    this.localAudioStream.getAudioTracks().forEach((track) => {
+      track.enabled = !muted;
+    });
+  }
+
+  stopVoice(): void {
+    this.mediaConns.forEach((call) => call.close());
+    this.mediaConns.clear();
+    this.remoteFeeds.clear();
+    this.emitRemoteFeeds();
+    if (this.localAudioStream) {
+      this.localAudioStream.getTracks().forEach((t) => t.stop());
+      this.localAudioStream = null;
+    }
+  }
+
+  async connect(
+    displayCode: string,
+    authMeta?: { accountId?: string; consentCode?: string }
+  ): Promise<void> {
+    this.displayCode = displayCode;
+    this.accountId = authMeta?.accountId ?? "";
+    this.consentCode = authMeta?.consentCode ?? "";
     this.callbacks.onStatusChange("connecting");
 
-    // 1. Setup instant same-browser transport (BroadcastChannel + storage event mirror)
+    const channelSig = hashSecret(`${this.roomCode}:${this.roomKey}`, "bc-sig").slice(3, 11);
+
+    // 1. Key-scoped same-browser transport (BroadcastChannel + storage mirror)
     if (typeof window !== "undefined") {
       if ("BroadcastChannel" in window) {
-        this.bc = new BroadcastChannel(`kopru-agi-bc-${this.roomCode}`);
+        this.bc = new BroadcastChannel(`kopru-agi-bc-${this.roomCode}-${channelSig}`);
         this.bc.onmessage = (event: MessageEvent) => {
           const envelope = event.data as {
             senderId?: string;
@@ -295,7 +535,7 @@ export class LiveRoomTransport {
         };
       }
 
-      const signalKey = `kopru_agi_signal_${this.roomCode}`;
+      const signalKey = `kopru_agi_signal_${this.roomCode}_${channelSig}`;
       this.storageListener = (e: StorageEvent) => {
         if (e.key !== signalKey || !e.newValue) return;
         try {
@@ -314,12 +554,10 @@ export class LiveRoomTransport {
       window.addEventListener("storage", this.storageListener);
     }
 
-    // Tutor is immediately live locally so same-browser students connect instantaneously
     if (this.role === "tutor") {
       this.localReady = true;
       this.emitStatus();
     } else {
-      // Student immediately announces join over local channel & retries every 1.2s until host responds
       const sendLocalAnnounce = () => {
         if (this.destroyed) return;
         this.broadcastLocal({
@@ -327,6 +565,9 @@ export class LiveRoomTransport {
           peerId: this.localId,
           displayCode,
           role: "student",
+          roomKey: this.roomKey,
+          accountId: this.accountId,
+          consentCode: this.consentCode,
         });
       };
       sendLocalAnnounce();
@@ -344,7 +585,7 @@ export class LiveRoomTransport {
       }, 1200);
     }
 
-    // 2. Establish cross-device WebRTC P2P DataChannel via PeerJS
+    // 2. Establish cross-device WebRTC DataChannel & MediaConnection via PeerJS
     try {
       const peerModule = await import("peerjs");
       const PeerCtor = peerModule.default as unknown as new (
@@ -354,7 +595,7 @@ export class LiveRoomTransport {
 
       if (this.destroyed) return;
 
-      const hostPeerId = roomCodeToPeerId(this.roomCode);
+      const hostPeerId = roomCodeToPeerId(this.roomCode, this.roomKey);
 
       if (this.role === "tutor") {
         const peer = new PeerCtor(hostPeerId, PEER_CONFIG);
@@ -368,6 +609,16 @@ export class LiveRoomTransport {
 
         peer.on("connection", (rawConn: unknown) => {
           const conn = rawConn as DataConnLike;
+          if (this.roomLocked) {
+            conn.on("open", () => {
+              conn.send({
+                type: "auth_rejected",
+                reason: "room_locked",
+              } satisfies LivePacket);
+              setTimeout(() => conn.close(), 250);
+            });
+            return;
+          }
           if (this.guestConns.size >= MAX_STUDENTS_PER_GROUP) {
             conn.on("open", () => {
               conn.send({ type: "room_full" } satisfies LivePacket);
@@ -395,12 +646,27 @@ export class LiveRoomTransport {
 
           conn.on("close", () => {
             this.guestConns.delete(conn.peer);
+            this.mediaConns.get(conn.peer)?.close();
+            this.mediaConns.delete(conn.peer);
+            this.remoteFeeds.delete(conn.peer);
+            this.emitRemoteFeeds();
             this.callbacks.onPeerDisconnected?.(conn.peer);
           });
         });
 
+        // Incoming WebRTC Voice Call Handler (Enforces cryptographic roomKey + roomLocked!)
+        peer.on("call", (rawCall: unknown) => {
+          const call = rawCall as MediaConnLike;
+          const incomingKey = normalizeRoomKey(call.metadata?.roomKey ?? "");
+          if (incomingKey !== this.roomKey || this.roomLocked) {
+            call.close();
+            return;
+          }
+          call.answer(this.localAudioStream ?? undefined);
+          this.wireMediaCall(call, call.metadata?.displayCode ?? "Öğrenci");
+        });
+
         peer.on("error", () => {
-          // Stay connected on local transport if signaling server is unreachable
           this.localReady = true;
           this.emitStatus();
         });
@@ -423,6 +689,9 @@ export class LiveRoomTransport {
               peerId: peerIdStr,
               displayCode,
               role: "student",
+              roomKey: this.roomKey,
+              accountId: this.accountId,
+              consentCode: this.consentCode,
             } satisfies LivePacket);
           });
 
@@ -435,13 +704,26 @@ export class LiveRoomTransport {
           conn.on("close", () => {
             this.p2pReady = false;
             if (!this.localReady && !this.destroyed) {
-              this.callbacks.onStatusChange("error", "Mentor oturumu kapattı.");
+              this.callbacks.onStatusChange(
+                "error",
+                "Bağlantı kesildi veya oda anahtarı geçersiz / kilitli."
+              );
             }
           });
         });
 
+        // Accept incoming voice call ONLY from verified room host with matching roomKey
+        peer.on("call", (rawCall: unknown) => {
+          const call = rawCall as MediaConnLike;
+          if (normalizeRoomKey(call.metadata?.roomKey ?? "") !== this.roomKey) {
+            call.close();
+            return;
+          }
+          call.answer(this.localAudioStream ?? undefined);
+          this.wireMediaCall(call, call.metadata?.displayCode ?? "Mentor");
+        });
+
         peer.on("error", () => {
-          // If local same-browser sync already connected, do not error out!
           if (this.localReady) {
             this.emitStatus();
           }
@@ -478,6 +760,7 @@ export class LiveRoomTransport {
 
   destroy(): void {
     this.destroyed = true;
+    this.stopVoice();
     if (this.retryTimer) {
       clearInterval(this.retryTimer);
       this.retryTimer = null;

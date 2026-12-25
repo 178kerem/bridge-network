@@ -888,6 +888,7 @@ export const dbStore = {
 
   startHostedLiveSession(input: {
     room_code: string;
+    room_key?: string;
     question_id: number;
     question_title: string;
     topic: TopicKey;
@@ -905,6 +906,11 @@ export const dbStore = {
 
     const state = readState();
     const cleanRoom = input.room_code.trim().toUpperCase();
+    const keyQuery = input.room_key
+      ? `&key=${encodeURIComponent(input.room_key.trim().toUpperCase())}`
+      : "";
+    const sessionHref = `/room?room=${cleanRoom}${keyQuery}&questionId=${input.question_id}`;
+
     const session: LiveSessionRecord = {
       room_code: cleanRoom,
       question_id: input.question_id,
@@ -927,7 +933,7 @@ export const dbStore = {
             ...q,
             status: "in_session" as QuestionStatus,
             assigned_tutor: input.tutor.display_name,
-            session_link: `/room?room=${cleanRoom}&questionId=${input.question_id}`,
+            session_link: sessionHref,
           }
         : q
     );
@@ -943,9 +949,13 @@ export const dbStore = {
         recipient_id: `student-${input.target_student_code}`,
         title_tr: `Canlı Ders Başladı (${cleanRoom})`,
         title_en: `Live Lesson Started (${cleanRoom})`,
-        body_tr: `Mentor ${input.tutor.display_name}, #${input.question_id} numaralı sorun için canlı tahtayı açtı.`,
-        body_en: `Tutor ${input.tutor.display_name} opened the live board for question #${input.question_id}.`,
-        href: `/room?room=${cleanRoom}&questionId=${input.question_id}`,
+        body_tr: input.room_key
+          ? `Mentor ${input.tutor.display_name} güvenli odayı açtı. Oda Anahtarı: ${input.room_key} — tıkla ve katıl.`
+          : `Mentor ${input.tutor.display_name}, #${input.question_id} numaralı sorun için canlı tahtayı açtı.`,
+        body_en: input.room_key
+          ? `Tutor ${input.tutor.display_name} opened a keyed room (Key: ${input.room_key}). Click to join.`
+          : `Tutor ${input.tutor.display_name} opened the live board for question #${input.question_id}.`,
+        href: sessionHref,
       }).nextState;
     }
 
@@ -959,7 +969,7 @@ export const dbStore = {
         .update({
           status: "in_session",
           assigned_tutor: input.tutor.display_name,
-          session_link: `/room?room=${cleanRoom}&questionId=${input.question_id}`,
+          session_link: sessionHref,
         })
         .eq("id", input.question_id)
         .then(() => {});

@@ -24,6 +24,7 @@ import {
   TOPIC_LABELS,
 } from "@/lib/i18n";
 import { dbStore } from "@/lib/store";
+import { generateRoomKey } from "@/lib/liveSync";
 import type { QuestionItem, QuestionStatus, TopicKey } from "@/types";
 
 interface MatchingBoardProps {
@@ -75,8 +76,10 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
   const handleStartLiveForQuestion = (q: QuestionItem) => {
     if (!currentUser || currentUser.role !== "tutor") return;
     const roomCode = `KOPRU-Q${q.id}`;
+    const roomKey = generateRoomKey();
     dbStore.startHostedLiveSession({
       room_code: roomCode,
+      room_key: roomKey,
       question_id: q.id,
       question_title: q.title,
       topic: q.topic,
@@ -85,7 +88,9 @@ export function MatchingBoard({ questions, onUpdated }: MatchingBoardProps) {
       delivery_mode: q.delivery_mode ?? "live_45",
     });
     onUpdated();
-    router.push(`/room?room=${roomCode}&questionId=${q.id}`);
+    router.push(
+      `/room?room=${roomCode}&key=${encodeURIComponent(roomKey)}&questionId=${q.id}`
+    );
   };
 
   const updateQuestion = (

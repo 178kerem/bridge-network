@@ -9,9 +9,9 @@ import {
   Clock,
   Copy,
   Database,
-  ExternalLink,
   FileQuestion,
   Hand,
+  KeyRound,
   Lightbulb,
   Link2,
   Lock,
@@ -26,13 +26,17 @@ import {
   PanelRightOpen,
   Pause,
   PenTool,
+  PhoneOff,
   Play,
   Radio,
   RotateCcw,
   Send,
   ShieldCheck,
+  Unlock,
   Users,
   Video,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { useAppContext } from "@/components/AppProvider";
@@ -46,49 +50,86 @@ import { STUCK_CATEGORY_LABELS, t, TOPIC_LABELS } from "@/lib/i18n";
 import {
   detectBlockedContactInfo,
   generateRoomCode,
+  generateRoomKey,
   LiveRoomTransport,
   MAX_STUDENTS_PER_GROUP,
   normalizeRoomCode,
+  normalizeRoomKey,
   type BoardSnapshot,
   type LiveChatMessage,
   type LivePacket,
+  type RemoteAudioFeed,
   type RoomParticipant,
 } from "@/lib/liveSync";
 import { dbStore, sanitizeStudentCode, subscribeDatabase } from "@/lib/store";
 import type { LiveSessionRecord, QuestionItem } from "@/types";
+
+function RemoteAudioPlayer({ feed }: { feed: RemoteAudioFeed }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.srcObject = feed.stream;
+    }
+  }, [feed.stream]);
+
+  return (
+    <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200">
+      <Volume2 className="h-3.5 w-3.5 animate-pulse text-emerald-300" />
+      <span>{feed.displayCode}</span>
+      <audio ref={audioRef} autoPlay playsInline />
+    </div>
+  );
+}
+
+function extractKeyFromSessionLink(link?: string | null): string {
+  if (!link) return "";
+  const match = link.match(/[?&]key=([^&]+)/i);
+  return match ? normalizeRoomKey(decodeURIComponent(match[1])) : "";
+}
 
 function LiveRoomContent() {
   const { lang, cloudStatus, currentUser } = useAppContext();
   const searchParams = useSearchParams();
   const urlQuestionId = Number(searchParams.get("questionId") ?? "0");
   const urlRoom = searchParams.get("room") ?? "";
+  const urlKey = searchParams.get("key") ?? "";
 
   // Strict RBAC: role ALWAYS comes from authenticated account — never URL params!
   const role: "tutor" | "student" =
     currentUser?.role === "tutor" ? "tutor" : "student";
   const isTutor = role === "tutor";
-  const displayCode = currentUser?.display_name ?? (isTutor ? "Mentor" : "STD-01");
+  const displayCode =
+    currentUser?.display_name ?? (isTutor ? "Mentor" : "STD-01");
 
   // Collapsible Side Panels (Desktop) + Touch Tab Switcher (Mobile/Tablet)
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
-  const [mobileTab, setMobileTab] = useState<"board" | "question" | "chat">("board");
+  const [mobileTab, setMobileTab] = useState<"board" | "question" | "chat">(
+    "board"
+  );
 
   // Questions, Active Lobby & Per-Question Whiteboard State
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [activeLobby, setActiveLobby] = useState<LiveSessionRecord[]>([]);
-  const [remoteQuestion, setRemoteQuestion] = useState<QuestionItem | null>(null);
+  const [remoteQuestion, setRemoteQuestion] = useState<QuestionItem | null>(
+    null
+  );
   const [selectedId, setSelectedId] = useState<number>(urlQuestionId || 1);
   const [boardSnapshot, setBoardSnapshot] = useState<BoardSnapshot>(
     INITIAL_BOARD_SNAPSHOT
   );
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
 
-  // Real-time Multi-User Live Classroom state
+  // Real-time Multi-User Keyed Classroom state
   const [roomCodeInput, setRoomCodeInput] = useState(
     urlRoom ? normalizeRoomCode(urlRoom) : ""
   );
+  const [roomKeyInput, setRoomKeyInput] = useState(
+    urlKey ? normalizeRoomKey(urlKey) : ""
+  );
   const [activeRoomCode, setActiveRoomCode] = useState("");
+  const [activeRoomKey, setActiveRoomKey] = useState("");
+  const [roomLocked, setRoomLocked] = useState(false);
   const [liveStatus, setLiveStatus] = useState<
     "idle" | "connecting" | "connected" | "error"
   >("idle");
@@ -100,14 +141,19 @@ function LiveRoomContent() {
   const [allowStudentDraw, setAllowStudentDraw] = useState(true);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Student Hand-Raise Alert ("✋ El Kaldır / Takıldım")
+  // In-Site Camera-Off WebRTC Voice State (Zero External Redirects!)
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [voiceError, setVoiceError] = useState("");
+  const [remoteAudioFeeds, setRemoteAudioFeeds] = useState<RemoteAudioFeed[]>(
+    []
+  );
+
+  // Student Hand-Raise Alert
   const [raisedHands, setRaisedHands] = useState<
     Array<{ id: string; studentCode: string; timestamp: string }>
   >([]);
   const [handRaisedCooldown, setHandRaisedCooldown] = useState(false);
-
-  // Embedded Privacy-First Voice Room
-  const [voiceOpen, setVoiceOpen] = useState(false);
 
   // Chat input
   const [chatInput, setChatInput] = useState("");
@@ -131,6 +177,7 @@ function LiveRoomContent() {
   const selectedIdRef = useRef(selectedId);
   const questionsRef = useRef(questions);
   const allowDrawRef = useRef(allowStudentDraw);
+  const roomLockedRef = useRef(roomLocked);
   const participantsRef = useRef(participants);
   const chatRef = useRef(chatMessages);
   const autoJoinedRef = useRef(false);
@@ -147,6 +194,9 @@ function LiveRoomContent() {
   useEffect(() => {
     allowDrawRef.current = allowStudentDraw;
   }, [allowStudentDraw]);
+  useEffect(() => {
+    roomLockedRef.current = roomLocked;
+  }, [roomLocked]);
   useEffect(() => {
     participantsRef.current = participants;
   }, [participants]);
@@ -198,22 +248,24 @@ function LiveRoomContent() {
     setCompletedBanner("");
   }, [selectedId, remoteQuestion]);
 
-  // Auto-join or auto-host if ?room= is passed in URL
+  // Auto-join or auto-host if ?room= AND ?key= are passed in URL
   useEffect(() => {
     if (urlRoom && currentUser && !autoJoinedRef.current) {
       autoJoinedRef.current = true;
       const normalized = normalizeRoomCode(urlRoom);
+      const normalizedKey = urlKey ? normalizeRoomKey(urlKey) : "";
       setRoomCodeInput(normalized);
+      if (normalizedKey) setRoomKeyInput(normalizedKey);
       setTimeout(() => {
         if (currentUser.role === "tutor") {
-          void hostLiveClass(normalized);
-        } else {
-          void joinLiveClass(normalized);
+          void hostLiveClass(normalized, normalizedKey || generateRoomKey());
+        } else if (normalizedKey) {
+          void joinLiveClass(normalized, normalizedKey);
         }
       }, 140);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlRoom, currentUser]);
+  }, [urlRoom, urlKey, currentUser]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -235,7 +287,6 @@ function LiveRoomContent() {
     questions[0] ??
     null;
 
-  // Filtered lobby for students (sessions targeting them OR open group rooms)
   const visibleLobby = useMemo(() => {
     if (!currentUser) return [];
     if (isTutor) return activeLobby;
@@ -249,11 +300,19 @@ function LiveRoomContent() {
   const attachTransport = async (
     transportRole: "tutor" | "student",
     code: string,
+    key: string,
     myDisplay: string
   ) => {
     transportRef.current?.destroy();
     setRoomCodeInput(code);
+    setRoomKeyInput(key);
     setActiveRoomCode(code);
+    setActiveRoomKey(key);
+    setRoomLocked(false);
+    setVoiceActive(false);
+    setMicMuted(false);
+    setVoiceError("");
+    setRemoteAudioFeeds([]);
     setLiveStatusNote("");
 
     const initialRoster: RoomParticipant[] = [
@@ -261,11 +320,17 @@ function LiveRoomContent() {
     ];
     setParticipants(initialRoster);
 
-    const transport = new LiveRoomTransport(transportRole, code, {
+    const transport = new LiveRoomTransport(transportRole, code, key, {
       onStatusChange: (status, detail, mode) => {
         setLiveStatus(status);
         if (mode) setSyncMode(mode);
         if (detail) setLiveStatusNote(detail);
+      },
+      onRemoteStreamsChange: (feeds) => {
+        setRemoteAudioFeeds(feeds);
+      },
+      onVoiceError: (msg) => {
+        setVoiceError(msg);
       },
       onPeerDisconnected: (peerId) => {
         if (transportRole !== "tutor") return;
@@ -277,6 +342,7 @@ function LiveRoomContent() {
           type: "roster_update",
           participants: nextRoster,
           allowStudentDraw: allowDrawRef.current,
+          roomLocked: roomLockedRef.current,
         });
       },
       onPacket: (packet: LivePacket, fromPeerId?: string) => {
@@ -317,6 +383,7 @@ function LiveRoomContent() {
             questionId: selectedIdRef.current,
             question: currentQ,
             allowStudentDraw: allowDrawRef.current,
+            roomLocked: roomLockedRef.current,
             participants: nextRoster,
             chat: chatRef.current,
           };
@@ -329,6 +396,7 @@ function LiveRoomContent() {
             type: "roster_update",
             participants: nextRoster,
             allowStudentDraw: allowDrawRef.current,
+            roomLocked: roomLockedRef.current,
           });
           return;
         }
@@ -338,6 +406,9 @@ function LiveRoomContent() {
           if (packet.question) setRemoteQuestion(packet.question);
           setBoardSnapshot(packet.snapshot);
           setAllowStudentDraw(packet.allowStudentDraw);
+          if (typeof packet.roomLocked === "boolean") {
+            setRoomLocked(packet.roomLocked);
+          }
           setParticipants(packet.participants);
           setChatMessages(packet.chat);
           return;
@@ -346,6 +417,45 @@ function LiveRoomContent() {
         if (packet.type === "roster_update") {
           setParticipants(packet.participants);
           setAllowStudentDraw(packet.allowStudentDraw);
+          if (typeof packet.roomLocked === "boolean") {
+            setRoomLocked(packet.roomLocked);
+          }
+          return;
+        }
+
+        if (packet.type === "room_lock_change") {
+          setRoomLocked(packet.locked);
+          return;
+        }
+
+        if (packet.type === "force_mute") {
+          setMicMuted(true);
+          setLiveStatusNote(
+            t(
+              lang,
+              `Mentor (${packet.byTutor}) sınıf düzeni için mikrofonunuzu sessize aldı.`,
+              `Mentor (${packet.byTutor}) muted your microphone.`
+            )
+          );
+          return;
+        }
+
+        if (packet.type === "auth_rejected") {
+          setLiveStatus("error");
+          setLiveStatusNote(
+            packet.reason === "room_locked"
+              ? t(
+                  lang,
+                  "🔒 Bu oda mentor tarafından kilitlendiği için yeni giriş kabul edilmiyor.",
+                  "🔒 This room has been locked by the mentor."
+                )
+              : t(
+                  lang,
+                  "🔑 Oda Anahtarı geçersiz! Yalnızca mentorun paylaştığı geçerli Oturum Anahtarı ile katılabilirsiniz.",
+                  "🔑 Invalid Room Key! You need the active Session Key issued by the mentor."
+                )
+          );
+          transport.destroy();
           return;
         }
 
@@ -414,11 +524,14 @@ function LiveRoomContent() {
     });
 
     transportRef.current = transport;
-    await transport.connect(myDisplay);
+    await transport.connect(myDisplay, {
+      accountId: currentUser?.id,
+      consentCode: currentUser?.consent_code,
+    });
   };
 
-  // STRICT MENTOR-ONLY: Start & Register a Live Class
-  const hostLiveClass = async (rawCode?: string) => {
+  // STRICT MENTOR-ONLY: Start & Register a Keyed Live Class
+  const hostLiveClass = async (rawCode?: string, rawKey?: string) => {
     if (!currentUser || currentUser.role !== "tutor") {
       setLiveStatus("error");
       setLiveStatusNote(
@@ -431,11 +544,15 @@ function LiveRoomContent() {
       return;
     }
 
-    const code = normalizeRoomCode(rawCode || roomCodeInput || generateRoomCode());
+    const code = normalizeRoomCode(
+      rawCode || roomCodeInput || generateRoomCode()
+    );
+    const key = normalizeRoomKey(rawKey || generateRoomKey());
     const q = activeQuestion;
 
     dbStore.startHostedLiveSession({
       room_code: code,
+      room_key: key,
       question_id: q?.id ?? selectedId,
       question_title: q?.title ?? `Soru #${selectedId}`,
       topic: q?.topic ?? "functions",
@@ -444,20 +561,30 @@ function LiveRoomContent() {
       delivery_mode: q?.delivery_mode ?? "live_45",
     });
 
-    await attachTransport("tutor", code, `${currentUser.display_name} (Mentor)`);
+    await attachTransport(
+      "tutor",
+      code,
+      key,
+      `${currentUser.display_name} (Mentor)`
+    );
   };
 
-  // STUDENT JOIN: Join an existing Mentor-Hosted Live Class
-  const joinLiveClass = async (rawCode: string, targetQuestionId?: number) => {
+  // STUDENT JOIN: Requires BOTH Room Code AND Mentor-Issued Session Key!
+  const joinLiveClass = async (
+    rawCode: string,
+    rawKey: string,
+    targetQuestionId?: number
+  ) => {
     if (!currentUser) return;
     const code = normalizeRoomCode(rawCode);
-    if (!code) {
+    const key = normalizeRoomKey(rawKey);
+    if (!code || key.length < 8) {
       setLiveStatus("error");
       setLiveStatusNote(
         t(
           lang,
-          "Katılmak için aktif lobiden bir ders seçin veya mentorun paylaştığı oda kodunu girin.",
-          "Select an active lesson from the lobby or enter the room code shared by your mentor."
+          "Güvenli katılım için hem Oda Kodunu (KOPRU-XXXX) hem de mentorun verdiği 8 haneli Oturum Anahtarını (XXXX-XXXX) girin.",
+          "Enter both the Room Code (KOPRU-XXXX) and the 8-character Session Key (XXXX-XXXX) issued by your mentor."
         )
       );
       return;
@@ -467,7 +594,7 @@ function LiveRoomContent() {
       setSelectedId(targetQuestionId);
     }
     const myAnonCode = sanitizeStudentCode(currentUser.identifier);
-    await attachTransport("student", code, myAnonCode);
+    await attachTransport("student", code, key, myAnonCode);
   };
 
   const leaveLiveSession = () => {
@@ -479,10 +606,56 @@ function LiveRoomContent() {
     setLiveStatus("idle");
     setSyncMode(null);
     setActiveRoomCode("");
+    setActiveRoomKey("");
+    setRoomLocked(false);
     setParticipants([]);
     setRaisedHands([]);
-    setVoiceOpen(false);
+    setVoiceActive(false);
+    setMicMuted(false);
+    setVoiceError("");
+    setRemoteAudioFeeds([]);
     setLiveStatusNote("");
+  };
+
+  // In-site WebRTC Audio Controls (Zero External Site!)
+  const handleToggleVoice = async () => {
+    setVoiceError("");
+    if (voiceActive) {
+      transportRef.current?.stopVoice();
+      setVoiceActive(false);
+      setMicMuted(false);
+      setRemoteAudioFeeds([]);
+      return;
+    }
+    const res = await transportRef.current?.startVoice();
+    if (!res) return;
+    if (!res.ok) {
+      setVoiceError(res.error);
+      return;
+    }
+    setVoiceActive(true);
+    setMicMuted(false);
+  };
+
+  const handleToggleMicMute = () => {
+    const next = !micMuted;
+    setMicMuted(next);
+    transportRef.current?.setMicrophoneMuted(next);
+  };
+
+  const handleToggleRoomLock = () => {
+    if (!isTutor) return;
+    const next = !roomLocked;
+    setRoomLocked(next);
+    transportRef.current?.setRoomLocked(next);
+  };
+
+  const handleMuteAllStudents = () => {
+    if (!isTutor || !currentUser) return;
+    transportRef.current?.sendToPeers({
+      type: "force_mute",
+      byTutor: currentUser.display_name,
+    });
   };
 
   const handleRaiseHand = () => {
@@ -514,7 +687,7 @@ function LiveRoomContent() {
   };
 
   const handleSelectQuestion = (nextId: number) => {
-    if (!isTutor) return; // Strict RBAC: only mentors can switch room question
+    if (!isTutor) return;
     setSelectedId(nextId);
     const nextQ = questions.find((q) => q.id === nextId) ?? null;
     const stored = dbStore.getQuestionBoard(nextId, nextQ);
@@ -548,9 +721,12 @@ function LiveRoomContent() {
   };
 
   const handleCopyInviteLink = () => {
-    if (!isTutor || !activeRoomCode || typeof window === "undefined") return;
+    if (!isTutor || !activeRoomCode || !activeRoomKey || typeof window === "undefined")
+      return;
     const base = `${window.location.origin}${window.location.pathname}`;
-    const url = `${base}?room=${encodeURIComponent(activeRoomCode)}&questionId=${selectedId}`;
+    const url = `${base}?room=${encodeURIComponent(
+      activeRoomCode
+    )}&key=${encodeURIComponent(activeRoomKey)}&questionId=${selectedId}`;
     navigator.clipboard?.writeText(url);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2000);
@@ -634,11 +810,6 @@ function LiveRoomContent() {
     );
   };
 
-  const voiceRoomSlug = `KopruAgiGLB300-${(activeRoomCode || `Q${selectedId}`).replace(/[^A-Z0-9]/g, "")}`;
-  const jitsiEmbedUrl = `https://meet.ffmuc.net/${voiceRoomSlug}#config.prejoinPageEnabled=false&config.startWithVideoMuted=true&config.disableDeepLinking=true&userInfo.displayName=%22${encodeURIComponent(
-    displayCode
-  )}%22`;
-
   const canEditBoard = isTutor || allowStudentDraw;
   const isFocusMode = !showLeftPanel && !showRightPanel;
 
@@ -666,7 +837,11 @@ function LiveRoomContent() {
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-3 py-1 text-xs font-bold text-white shadow-xs">
             <ShieldCheck className="h-3.5 w-3.5" />
-            {t(lang, "%100 REKLAMSIZ CANLI ODA", "100% AD-FREE LIVE ROOM")}
+            {t(
+              lang,
+              "%100 SİTE İÇİ • ŞİFRELİ CANLI ODA",
+              "100% IN-SITE • KEYED LIVE ROOM"
+            )}
           </span>
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
@@ -687,7 +862,6 @@ function LiveRoomContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Desktop Collapsible Panel & Focus Mode Controls */}
           <div className="hidden items-center gap-1 rounded-xl border border-emerald-200 bg-white p-1 xl:flex">
             <button
               type="button"
@@ -778,7 +952,7 @@ function LiveRoomContent() {
         </div>
       </div>
 
-      {/* Mentor Live Alert Banner: Raised Hands from Students */}
+      {/* Mentor Live Alert Banner: Raised Hands */}
       {isTutor && raisedHands.length > 0 && (
         <div className="space-y-1.5">
           {raisedHands.map((h) => (
@@ -801,7 +975,9 @@ function LiveRoomContent() {
               <button
                 type="button"
                 onClick={() =>
-                  setRaisedHands((prev) => prev.filter((item) => item.id !== h.id))
+                  setRaisedHands((prev) =>
+                    prev.filter((item) => item.id !== h.id)
+                  )
                 }
                 className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/70"
               >
@@ -812,7 +988,7 @@ function LiveRoomContent() {
         </div>
       )}
 
-      {/* Real-Time Role-Locked Live Classroom Connection Bar */}
+      {/* Real-Time Keyed Live Classroom & In-Site Voice Bar */}
       <div className="wf-card space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -832,19 +1008,31 @@ function LiveRoomContent() {
                   )
                 : t(
                     lang,
-                    "Öğrenci Canlı Ders Lobisi & Katılım",
-                    "Student Live Lesson Lobby & Join"
+                    "Öğrenci Canlı Ders Lobisi & Anahtarlı Katılım",
+                    "Student Live Lesson Lobby & Keyed Join"
                   )}
             </span>
             {liveStatus === "connected" && (
-              <span className="rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-900">
-                {activeRoomCode} •{" "}
-                {syncMode === "hybrid"
-                  ? t(lang, "CANLI (P2P + SEKME)", "LIVE (P2P + TAB)")
-                  : syncMode === "p2p"
-                  ? t(lang, "CANLI (WEBRTC P2P)", "LIVE (WEBRTC P2P)")
-                  : t(lang, "CANLI (SEKME SENKRONU)", "LIVE (TAB SYNC)")}
-              </span>
+              <>
+                <span className="rounded-full border border-emerald-300 bg-emerald-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-900">
+                  {activeRoomCode} •{" "}
+                  {syncMode === "hybrid"
+                    ? "P2P + SEKME"
+                    : syncMode === "p2p"
+                    ? "WEBRTC P2P"
+                    : "SEKME SENKRONU"}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 font-mono text-[11px] font-bold text-indigo-900">
+                  <KeyRound className="h-3 w-3" />
+                  {activeRoomKey}
+                </span>
+                {roomLocked && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                    <Lock className="h-3 w-3" />
+                    {t(lang, "Kilitli", "Locked")}
+                  </span>
+                )}
+              </>
             )}
             {liveStatus === "connecting" && (
               <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
@@ -861,6 +1049,11 @@ function LiveRoomContent() {
                     type="button"
                     onClick={handleCopyInviteLink}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                    title={t(
+                      lang,
+                      "Sadece site içi giriş yapmış ve veli onaylı öğrencilerin açabildiği anahtarlı ders linkini kopyala",
+                      "Copy site-only keyed link (requires login + parental consent)"
+                    )}
                   >
                     {copiedLink ? (
                       <Check className="h-3.5 w-3.5" />
@@ -868,8 +1061,27 @@ function LiveRoomContent() {
                       <Copy className="h-3.5 w-3.5" />
                     )}
                     {copiedLink
-                      ? t(lang, "Kopyalandı!", "Copied!")
-                      : t(lang, "Davet Linki", "Invite Link")}
+                      ? t(lang, "Güvenli Link Kopyalandı!", "Keyed Link Copied!")
+                      : t(lang, "Site İçi Link", "Site-Only Link")}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleRoomLock}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                      roomLocked
+                        ? "border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {roomLocked ? (
+                      <Lock className="h-3.5 w-3.5" />
+                    ) : (
+                      <Unlock className="h-3.5 w-3.5" />
+                    )}
+                    {roomLocked
+                      ? t(lang, "Kilidi Aç", "Unlock Room")
+                      : t(lang, "Odayı Kilitle", "Lock Room")}
                   </button>
 
                   <button
@@ -883,8 +1095,8 @@ function LiveRoomContent() {
                   >
                     <PenTool className="h-3.5 w-3.5" />
                     {allowStudentDraw
-                      ? t(lang, "Öğrenci Çizimi: Açık", "Student Draw: ON")
-                      : t(lang, "Öğrenci Çizimi: Kapalı", "Student Draw: OFF")}
+                      ? t(lang, "Çizim: Açık", "Draw: ON")
+                      : t(lang, "Çizim: Kapalı", "Draw: OFF")}
                   </button>
                 </>
               )}
@@ -903,23 +1115,24 @@ function LiveRoomContent() {
                 </button>
               )}
 
+              {/* In-Site Camera-Off WebRTC Voice Toggle */}
               <button
                 type="button"
-                onClick={() => setVoiceOpen((v) => !v)}
+                onClick={handleToggleVoice}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                  voiceOpen
+                  voiceActive
                     ? "bg-rose-600 text-white hover:bg-rose-700"
                     : "bg-slate-900 text-white hover:bg-slate-800"
                 }`}
               >
-                {voiceOpen ? (
-                  <MicOff className="h-3.5 w-3.5" />
+                {voiceActive ? (
+                  <PhoneOff className="h-3.5 w-3.5" />
                 ) : (
                   <Mic className="h-3.5 w-3.5" />
                 )}
-                {voiceOpen
-                  ? t(lang, "Sesli Odayı Kapat", "Close Voice")
-                  : t(lang, "Sesli Dersi Aç", "Open Voice")}
+                {voiceActive
+                  ? t(lang, "Sesten Ayrıl", "Leave Voice")
+                  : t(lang, "Site İçi Sesi Aç", "Join In-Site Voice")}
               </button>
 
               <button
@@ -935,29 +1148,99 @@ function LiveRoomContent() {
           )}
         </div>
 
-        {/* Not Connected View: Completely different for MENTOR vs STUDENT */}
+        {/* In-Site Encrypted Camera-Off WebRTC Voice Studio Bar (ZERO External Site!) */}
+        {liveStatus === "connected" && voiceActive && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-xs text-white">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {t(
+                  lang,
+                  "Site İçi Şifreli WebRTC Ses • Kamera Kapalı • Dış Bağlantı Yok",
+                  "In-Site Encrypted WebRTC Audio • Camera Disabled • Zero External Redirect"
+                )}
+              </span>
+
+              {remoteAudioFeeds.length === 0 ? (
+                <span className="text-[11px] text-slate-400">
+                  {t(
+                    lang,
+                    "Karşı taraf sesli dersi açtığında otomatik bağlanacak...",
+                    "Waiting for other verified participants to enable voice..."
+                  )}
+                </span>
+              ) : (
+                remoteAudioFeeds.map((feed) => (
+                  <RemoteAudioPlayer key={feed.peerId} feed={feed} />
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleMicMute}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  micMuted
+                    ? "bg-amber-500 text-slate-950 hover:bg-amber-400"
+                    : "bg-emerald-600 text-white hover:bg-emerald-500"
+                }`}
+              >
+                {micMuted ? (
+                  <MicOff className="h-3.5 w-3.5" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" />
+                )}
+                {micMuted
+                  ? t(lang, "Mikrofon Kapalı", "Mic Muted")
+                  : t(lang, "Mikrofon Açık", "Mic Live")}
+              </button>
+
+              {isTutor && (
+                <button
+                  type="button"
+                  onClick={handleMuteAllStudents}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/20"
+                >
+                  <VolumeX className="h-3.5 w-3.5" />
+                  {t(lang, "Öğrencileri Sustur", "Mute Students")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {voiceError && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+            {voiceError}
+          </div>
+        )}
+
+        {/* Not Connected View */}
         {liveStatus !== "connected" ? (
           isTutor ? (
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => hostLiveClass(generateRoomCode())}
+                  onClick={() =>
+                    hostLiveClass(generateRoomCode(), generateRoomKey())
+                  }
                   disabled={liveStatus === "connecting"}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-teal-800 disabled:opacity-60"
                 >
                   <Radio className="h-3.5 w-3.5" />
                   {t(
                     lang,
-                    `Soru #${selectedId} İçin Yeni Canlı Ders Başlat`,
-                    `Start Live Class for Question #${selectedId}`
+                    `Soru #${selectedId} İçin Anahtarlı Canlı Ders Başlat`,
+                    `Start Keyed Live Class for Question #${selectedId}`
                   )}
                 </button>
                 <span className="text-[11px] text-slate-500">
                   {t(
                     lang,
-                    "Ders başlatıldığında öğrenci lobisinde anında görünür ve bildirim (🔔) gönderilir.",
-                    "Starting a room lists it in the student lobby and pushes a 🔔 notification."
+                    "Kriptografik Oturum Anahtarı otomatik üretilir; dış siteye yönlendirme yapılmaz.",
+                    "Generates a cryptographic Session Key automatically with zero external redirect."
                   )}
                 </span>
               </div>
@@ -969,8 +1252,8 @@ function LiveRoomContent() {
                 <span>
                   {t(
                     lang,
-                    "Canlı ders başlatma yetkisi yalnızca üniversiteli mentorlardadır. Aşağıdaki aktif odalardan birine katılabilir veya mentorun paylaştığı oda kodunu girebilirsin.",
-                    "Only verified university mentors can host live classes. Join an active room below or enter your mentor's room code."
+                    "Canlı dersler yalnızca bu site içinde, giriş yapmış veli onaylı öğrenciler ve mentorun verdiği 8 haneli Oturum Anahtarı ile açılır.",
+                    "Live sessions run strictly inside this site and require login, verified consent, and the mentor's 8-character Session Key."
                   )}
                 </span>
               </div>
@@ -978,45 +1261,70 @@ function LiveRoomContent() {
               {/* Active Mentor-Hosted Rooms Lobby */}
               {visibleLobby.length > 0 && (
                 <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                  {visibleLobby.map((room) => (
-                    <div
-                      key={room.room_code}
-                      className="flex flex-col justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[10px] font-bold">
-                          <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 text-white">
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                            CANLI • {room.room_code}
-                          </span>
-                          <span className="font-mono text-teal-900">
-                            #{room.question_id}
-                          </span>
-                        </div>
-                        <p className="line-clamp-1 text-xs font-bold text-slate-900">
-                          {room.question_title}
-                        </p>
-                        <p className="text-[11px] text-slate-600">
-                          Mentor: <strong>{room.tutor_name}</strong>
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          joinLiveClass(room.room_code, room.question_id)
-                        }
-                        disabled={liveStatus === "connecting"}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                  {visibleLobby.map((room) => {
+                    const matchedQ = questions.find(
+                      (q) => q.id === room.question_id
+                    );
+                    const embeddedKey = extractKeyFromSessionLink(
+                      matchedQ?.session_link
+                    );
+                    return (
+                      <div
+                        key={room.room_code}
+                        className="flex flex-col justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3"
                       >
-                        <Video className="h-3.5 w-3.5" />
-                        {t(lang, "Derse Katıl", "Join Lesson")}
-                      </button>
-                    </div>
-                  ))}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-bold">
+                            <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-1.5 py-0.5 text-white">
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                              CANLI • {room.room_code}
+                            </span>
+                            <span className="font-mono text-teal-900">
+                              #{room.question_id}
+                            </span>
+                          </div>
+                          <p className="line-clamp-1 text-xs font-bold text-slate-900">
+                            {room.question_title}
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            Mentor: <strong>{room.tutor_name}</strong>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (embeddedKey) {
+                              void joinLiveClass(
+                                room.room_code,
+                                embeddedKey,
+                                room.question_id
+                              );
+                            } else {
+                              setRoomCodeInput(room.room_code);
+                              setLiveStatusNote(
+                                t(
+                                  lang,
+                                  `${room.room_code} seçildi — mentorun paylaştığı 8 haneli Oturum Anahtarını girip katılın.`,
+                                  `${room.room_code} selected — enter the 8-char Session Key from your mentor.`
+                                )
+                              );
+                            }
+                          }}
+                          disabled={liveStatus === "connecting"}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          {embeddedKey
+                            ? t(lang, "Güvenli Derse Katıl", "Join Secure Lesson")
+                            : t(lang, "Odayı Seç (Anahtar Gir)", "Select Room (Enter Key)")}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Manual Room Code Join */}
+              {/* Manual Room Code + Mandatory Session Key Join */}
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
@@ -1024,14 +1332,25 @@ function LiveRoomContent() {
                   onChange={(e) => setRoomCodeInput(e.target.value)}
                   placeholder={t(
                     lang,
-                    "Mentor Oda Kodu (örn. KOPRU-2026)",
-                    "Mentor Room Code (e.g. KOPRU-2026)"
+                    "Oda Kodu (KOPRU-4821)",
+                    "Room Code (KOPRU-4821)"
                   )}
-                  className="w-56 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase focus:border-teal-600 focus:outline-none"
+                  className="w-44 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs uppercase focus:border-teal-600 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={roomKeyInput}
+                  onChange={(e) => setRoomKeyInput(e.target.value)}
+                  placeholder={t(
+                    lang,
+                    "Oturum Anahtarı (XXXX-XXXX)",
+                    "Session Key (XXXX-XXXX)"
+                  )}
+                  className="w-48 rounded-lg border border-indigo-300 px-3 py-2 font-mono text-xs font-bold uppercase focus:border-indigo-600 focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={() => joinLiveClass(roomCodeInput)}
+                  onClick={() => joinLiveClass(roomCodeInput, roomKeyInput)}
                   disabled={liveStatus === "connecting"}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
                 >
@@ -1044,7 +1363,7 @@ function LiveRoomContent() {
         ) : (
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5 text-[11px]">
             <span className="font-semibold text-slate-600">
-              {t(lang, "Katılımcılar:", "Participants:")}
+              {t(lang, "Doğrulanmış Katılımcılar:", "Verified Participants:")}
             </span>
             {participants.map((p) => (
               <span
@@ -1066,40 +1385,8 @@ function LiveRoomContent() {
         )}
 
         {liveStatusNote && (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
             {liveStatusNote}
-          </div>
-        )}
-
-        {voiceOpen && (
-          <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-950">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 px-3 py-2 text-[11px] text-slate-200">
-              <div className="flex items-center gap-2">
-                <Mic className="h-3.5 w-3.5 text-emerald-400" />
-                <span>
-                  {t(
-                    lang,
-                    `Anonim Sesli Ders Odası (${displayCode}) — Kamera çocuk güvenliği için kapalı başlar.`,
-                    `Anonymous Voice Room (${displayCode}) — Camera starts muted for Child Safety.`
-                  )}
-                </span>
-              </div>
-              <a
-                href={jitsiEmbedUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-semibold text-teal-300 hover:underline"
-              >
-                {t(lang, "Yeni Sekmede Aç", "Open in New Tab")}
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-            <iframe
-              src={jitsiEmbedUrl}
-              allow="camera; microphone; fullscreen; display-capture; autoplay"
-              className="h-[300px] w-full border-0"
-              title="Köprü Ağı Live Voice Classroom"
-            />
           </div>
         )}
       </div>

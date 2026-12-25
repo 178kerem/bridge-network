@@ -312,36 +312,46 @@ function StudentDashboardContent() {
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {visibleLiveRooms.map((room) => (
-                  <div
-                    key={room.room_code}
-                    className="space-y-2 rounded-xl border border-teal-300 bg-teal-50/50 p-3.5"
-                  >
-                    <div className="flex items-center justify-between text-[11px] font-bold">
-                      <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-0.5 text-white">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                        CANLI • {room.room_code}
-                      </span>
-                      <span className="font-mono text-teal-900">
-                        #{room.question_id}
-                      </span>
-                    </div>
-                    <div className="line-clamp-2 text-xs font-bold text-slate-900">
-                      {room.question_title}
-                    </div>
-                    <div className="text-[11px] text-slate-600">
-                      Mentor: <strong>{room.tutor_name}</strong> •{" "}
-                      {TOPIC_LABELS[room.topic]?.[lang]}
-                    </div>
-                    <Link
-                      href={`/room?room=${room.room_code}&questionId=${room.question_id}`}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                {visibleLiveRooms.map((room) => {
+                  const matchedQ = questions.find(
+                    (q) => q.id === room.question_id
+                  );
+                  const joinHref =
+                    matchedQ?.session_link &&
+                    matchedQ.session_link.includes("key=")
+                      ? matchedQ.session_link
+                      : `/room?room=${room.room_code}&questionId=${room.question_id}`;
+                  return (
+                    <div
+                      key={room.room_code}
+                      className="space-y-2 rounded-xl border border-teal-300 bg-teal-50/50 p-3.5"
                     >
-                      <Video className="h-3.5 w-3.5" />
-                      {t(lang, "Canlı Derse Katıl", "Join Live Lesson")}
-                    </Link>
-                  </div>
-                ))}
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-0.5 text-white">
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+                          CANLI • {room.room_code}
+                        </span>
+                        <span className="font-mono text-teal-900">
+                          #{room.question_id}
+                        </span>
+                      </div>
+                      <div className="line-clamp-2 text-xs font-bold text-slate-900">
+                        {room.question_title}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        Mentor: <strong>{room.tutor_name}</strong> •{" "}
+                        {TOPIC_LABELS[room.topic]?.[lang]}
+                      </div>
+                      <Link
+                        href={joinHref}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                      >
+                        <Video className="h-3.5 w-3.5" />
+                        {t(lang, "Canlı Derse Katıl", "Join Live Lesson")}
+                      </Link>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
