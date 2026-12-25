@@ -2,12 +2,14 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   BarChart3,
   CheckCircle2,
   Clock,
   Download,
   Edit3,
   FileSpreadsheet,
+  Info,
   Layers,
   Lightbulb,
   MessageSquareQuote,
@@ -142,21 +144,33 @@ function AnalyticsContent() {
     const pairedValid = unifiedRows.filter((d) => d.gain !== null);
     const avgPre =
       pairedValid.length > 0
-        ? Math.round(
-            pairedValid.reduce((s, d) => s + (d.prePct ?? 0), 0) /
+        ? Number(
+            (
+              pairedValid.reduce((s, d) => s + (d.prePct ?? 0), 0) /
               pairedValid.length
+            ).toFixed(1)
           )
         : 0;
     const avgPost =
       pairedValid.length > 0
-        ? Math.round(
-            pairedValid.reduce((s, d) => s + (d.postPct ?? 0), 0) /
+        ? Number(
+            (
+              pairedValid.reduce((s, d) => s + (d.postPct ?? 0), 0) /
               pairedValid.length
+            ).toFixed(1)
           )
         : 0;
-    const avgGain = avgPost - avgPre;
+    const avgGain =
+      pairedValid.length > 0
+        ? Number(
+            (
+              pairedValid.reduce((s, d) => s + (d.gain ?? 0), 0) /
+              pairedValid.length
+            ).toFixed(1)
+          )
+        : 0;
 
-    // Week 5 + Week 6 active attendance rate (relevant for Week 6 Measuring Impact report)
+    // Week 5 + Week 6 completed attendance rate (Week 7 pending as of Dec 18)
     const w56Slots = attendance.length * 2;
     const w56Attended = attendance.reduce(
       (s, r) => s + (r.week5_attended ? 1 : 0) + (r.week6_attended ? 1 : 0),
@@ -164,18 +178,6 @@ function AnalyticsContent() {
     );
     const w56AttendancePct =
       w56Slots > 0 ? Math.round((w56Attended / w56Slots) * 100) : 0;
-
-    const totalSlots = attendance.length * 3;
-    const attendedSlots = attendance.reduce(
-      (s, r) =>
-        s +
-        (r.week5_attended ? 1 : 0) +
-        (r.week6_attended ? 1 : 0) +
-        (r.week7_attended ? 1 : 0),
-      0
-    );
-    const attendancePct =
-      totalSlots > 0 ? Math.round((attendedSlots / totalSlots) * 100) : 0;
 
     const avgSatisfaction =
       satisfaction.length > 0
@@ -186,11 +188,40 @@ function AnalyticsContent() {
             ).toFixed(2)
           )
         : 0;
+    const avgConfidence =
+      satisfaction.length > 0
+        ? Number(
+            (
+              satisfaction.reduce((s, r) => s + r.confidence_rating, 0) /
+              satisfaction.length
+            ).toFixed(2)
+          )
+        : 0;
+    const avgClarity =
+      satisfaction.length > 0
+        ? Number(
+            (
+              satisfaction.reduce((s, r) => s + r.clarity_rating, 0) /
+              satisfaction.length
+            ).toFixed(2)
+          )
+        : 0;
+    const avgWhiteboard =
+      satisfaction.length > 0
+        ? Number(
+            (
+              satisfaction.reduce((s, r) => s + r.whiteboard_rating, 0) /
+              satisfaction.length
+            ).toFixed(2)
+          )
+        : 0;
     const avgSus =
       satisfaction.length > 0
-        ? Math.round(
-            satisfaction.reduce((s, r) => s + r.sus_score, 0) /
+        ? Number(
+            (
+              satisfaction.reduce((s, r) => s + r.sus_score, 0) /
               satisfaction.length
+            ).toFixed(1)
           )
         : 0;
 
@@ -206,9 +237,13 @@ function AnalyticsContent() {
       avgPre,
       avgPost,
       avgGain,
+      w56Attended,
+      w56Slots,
       w56AttendancePct,
-      attendancePct,
       avgSatisfaction,
+      avgConfidence,
+      avgClarity,
+      avgWhiteboard,
       avgSus,
       microSlotCount,
       asyncCardCount,
@@ -271,6 +306,45 @@ function AnalyticsContent() {
     const a = document.createElement("a");
     a.href = url;
     a.download = "kopru-agi-week6-zero-pii-impact.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadSusItemLevelCsv = () => {
+    const header = [
+      "Response ID",
+      "Anonymous Participant Code",
+      "Role",
+      "Submitted At (UTC)",
+      "Item 1: Problem-Solving Confidence (1-5)",
+      "Item 2: Hint-First Clarity (1-5)",
+      "Item 3: Whiteboard & Graph Ergonomics (1-5)",
+      "Item 4: Overall Satisfaction (1-5)",
+      "Composite SUS Score (0-100)",
+      "Anonymized Qualitative Comment",
+      "Privacy Compliance",
+    ];
+    const rows = satisfaction.map((item) => [
+      item.id,
+      item.participant_code,
+      item.respondent_role.toUpperCase(),
+      item.submitted_at,
+      item.confidence_rating,
+      item.clarity_rating,
+      item.whiteboard_rating,
+      item.overall_rating,
+      item.sus_score,
+      item.feedback_note,
+      "Zero-PII (Designed in line with KVKK principles)",
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "kopru-agi-sus-item-level-export.csv";
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -364,7 +438,7 @@ function AnalyticsContent() {
         <div className="grid gap-4 md:grid-cols-3">
           <div className="wf-card rounded-2xl border border-teal-200 bg-white p-5 shadow-sm space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>{t(lang, "1. Akademik Gelişim (Pre → Ara/Post)", "1. Academic Gain (Pre → Mid/Post)")}</span>
+              <span>{t(lang, "1. Ön Gözlem: Pre → Ara/Post", "1. Preliminary Observation: Pre → Mid/Post")}</span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   impactSummary.avgGain >= 15
@@ -380,13 +454,14 @@ function AnalyticsContent() {
             </div>
             <p className="text-xs text-slate-600">
               Pre-Test Ort: <strong>%{impactSummary.avgPre}</strong> → Week 6 Ort:{" "}
-              <strong>%{impactSummary.avgPost}</strong> (n = {impactSummary.pairedCount})
+              <strong>%{impactSummary.avgPost}</strong> (n = {impactSummary.pairedCount} •{" "}
+              {t(lang, "kontrol grubu yok", "no comparison group")})
             </p>
           </div>
 
           <div className="wf-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>{t(lang, "2. Katılım Oranı (Week 5–6)", "2. Participation Rate (Weeks 5–6)")}</span>
+              <span>{t(lang, "2. Katılım Oranı (Tamamlanan W5–6)", "2. Attendance Rate (Completed W5–6)")}</span>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                   impactSummary.w56AttendancePct >= 75
@@ -403,8 +478,8 @@ function AnalyticsContent() {
             <p className="text-xs text-slate-600">
               {t(
                 lang,
-                `Week 5–6 aktif oturumları (${attendance.length} anonim öğrenci • Genel W5–7: %${impactSummary.attendancePct})`,
-                `Weeks 5–6 live sessions (${attendance.length} anon students • W5–7 overall: ${impactSummary.attendancePct}%)`
+                `${impactSummary.w56Attended}/${impactSummary.w56Slots} tamamlanan oturum (${attendance.length} öğrenci • W7 henüz planlandı)`,
+                `${impactSummary.w56Attended}/${impactSummary.w56Slots} completed sessions (${attendance.length} students • W7 pending)`
               )}
             </p>
           </div>
@@ -489,12 +564,34 @@ function AnalyticsContent() {
                 </div>
               ))}
             </div>
+            {/* Methodological Limitation & Non-Causal Interpretation Box */}
+            <div className="flex items-start gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-[11px] leading-relaxed text-indigo-950">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700" />
+              <div>
+                <strong className="font-bold">
+                  {t(
+                    lang,
+                    "Yöntemsel Sınırlılık & Yorumlama Notu (Ön Gözlem — Nedensellik İddiası Yoktur):",
+                    "Methodological Limitation & Interpretation (Preliminary Observation — Non-Causal):"
+                  )}
+                </strong>{" "}
+                {t(
+                  lang,
+                  `n = ${impactSummary.pairedCount} öğrencilik küçük pilot örneklemde ve kontrol/karşılaştırma grubu bulunmadığı için gözlemlenen +${impactSummary.avgGain} puanlık fark yalnızca erken dönem bir ön gözlemdir; bu artışın doğrudan platformdan kaynaklandığını (nedensellik / causation) henüz kanıtlamaz. Okul dersleri, bireysel YKS çalışma tekrarı, test aşinalığı (testing effect) ve gönüllü katılım yanlılığı gibi dış etkenler bu değişime katkıda bulunmuş olabilir.`,
+                  `With a small pilot sample (n = ${impactSummary.pairedCount}) and no comparison/control group, the observed +${impactSummary.avgGain} pp change represents an early preliminary observation only—it does not establish that the platform caused the gain. School instruction, independent YKS exam practice, testing familiarity, and volunteer self-selection may also contribute.`
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="wf-card lg:col-span-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                {t(lang, "Haftalık Canlı Katılım Çizelgesi (Week 5–7)", "Weekly Attendance Roster (Weeks 5–7)")}
+                {t(
+                  lang,
+                  "Haftalık Canlı Katılım Çizelgesi (W5–W6 Tamamlandı)",
+                  "Weekly Attendance Log (W5–W6 Completed)"
+                )}
               </h3>
               <span className="text-[11px] font-semibold text-teal-800">
                 {t(lang, "Tıkla & Güncelle", "Click to toggle")}
@@ -507,7 +604,9 @@ function AnalyticsContent() {
                     <th className="px-2 py-2">STD ID</th>
                     <th className="px-2 py-2 text-center">W5</th>
                     <th className="px-2 py-2 text-center">W6</th>
-                    <th className="px-2 py-2 text-center">W7</th>
+                    <th className="px-2 py-2 text-center text-amber-800">
+                      {t(lang, "W7 (Planlandı)", "W7 (Pending)")}
+                    </th>
                     <th className="px-2 py-2 text-right">W5–6</th>
                   </tr>
                 </thead>
@@ -524,30 +623,55 @@ function AnalyticsContent() {
                         <td className="px-2 py-2 font-mono font-bold text-slate-900">
                           {row.student_code}
                         </td>
-                        {(
-                          [
-                            "week5_attended",
-                            "week6_attended",
-                            "week7_attended",
-                          ] as const
-                        ).map((weekKey) => (
-                          <td key={weekKey} className="px-2 py-2 text-center">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                dbStore.toggleAttendance(row.student_code, weekKey);
-                                loadAll();
-                              }}
-                              className={`h-6 w-6 rounded-md text-xs font-bold transition-colors ${
-                                row[weekKey]
-                                  ? "bg-teal-700 text-white"
-                                  : "border border-slate-300 bg-slate-50 text-slate-400"
-                              }`}
-                            >
-                              {row[weekKey] ? "✓" : "–"}
-                            </button>
-                          </td>
-                        ))}
+                        {(["week5_attended", "week6_attended"] as const).map(
+                          (weekKey) => (
+                            <td key={weekKey} className="px-2 py-2 text-center">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  dbStore.toggleAttendance(
+                                    row.student_code,
+                                    weekKey
+                                  );
+                                  loadAll();
+                                }}
+                                className={`h-6 w-6 rounded-md text-xs font-bold transition-colors ${
+                                  row[weekKey]
+                                    ? "bg-teal-700 text-white"
+                                    : "border border-slate-300 bg-slate-50 text-slate-400"
+                                }`}
+                              >
+                                {row[weekKey] ? "✓" : "–"}
+                              </button>
+                            </td>
+                          )
+                        )}
+                        <td className="px-2 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              dbStore.toggleAttendance(
+                                row.student_code,
+                                "week7_attended"
+                              );
+                              loadAll();
+                            }}
+                            title={t(
+                              lang,
+                              "Week 7 (25 Aralık) — gerçekleştiğinde işaretlenir",
+                              "Week 7 (Dec 25) — mark once session takes place"
+                            )}
+                            className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors ${
+                              row.week7_attended
+                                ? "bg-teal-700 text-white"
+                                : "border border-dashed border-amber-300 bg-amber-50/70 text-amber-800 hover:bg-amber-100"
+                            }`}
+                          >
+                            {row.week7_attended
+                              ? "✓"
+                              : t(lang, "Bekliyor", "Pending")}
+                          </button>
+                        </td>
                         <td className="px-2 py-2 text-right font-mono text-[11px] font-bold text-slate-700">
                           %{rate}
                         </td>
@@ -556,6 +680,19 @@ function AnalyticsContent() {
                   })}
                 </tbody>
               </table>
+            </div>
+
+            {/* Attendance Audit & Correction Note (Addresses Instructor Figure 2 Feedback) */}
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-[11px] leading-relaxed text-amber-950">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div>
+                <strong>{t(lang, "Kayıt Denetim Notu:", "Attendance Audit Note:")}</strong>{" "}
+                {t(
+                  lang,
+                  "18 Aralık (6. Hafta) itibarıyla yalnızca W5 ve W6 oturumları tamamlanmıştır (12/14 = %86). Önceki taslak ekran görüntüsünde görünen W7 işaretlemeleri arayüz test verisinden kaynaklıydı; kayıt gerçek takvime göre düzeltilmiş ve W7 'Bekliyor' durumuna alınmıştır.",
+                  "As of 18 December (Week 6), only W5 and W6 sessions had taken place (12/14 = 86%). Prior W7 marks in the draft screenshot came from UI test seed placeholders and have been cleared to 'Pending'."
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -648,47 +785,120 @@ function AnalyticsContent() {
       </section>
 
       {/* =================================================================
-          PART 3: QUALITATIVE v1.5 STUDENT & TUTOR FEEDBACK HIGHLIGHTS
+          PART 3: ANONYMIZED ITEM-LEVEL SATISFACTION & SUS RESPONSES (FIGURE 3 EVIDENCE)
          ================================================================= */}
       <section className="wf-card rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <MessageSquareQuote className="h-4 w-4 text-teal-700" />
-            {t(
-              lang,
-              "v1.5 Nitel Geri Bildirimler (Odak Modu, Quick-Start, Mobil & B Planı)",
-              "Qualitative v1.5 Feedback (Focus Mode, Quick-Start, Mobile & Fallback Plan)"
-            )}
-          </h2>
-          <span className="text-xs font-semibold text-teal-800">
-            SUS Ort: {impactSummary.avgSus}/100 • ★ {impactSummary.avgSatisfaction}/5
-          </span>
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <MessageSquareQuote className="h-4 w-4 text-teal-700" />
+              {t(
+                lang,
+                "Anonim Madde Bazlı (Item-Level) Memnuniyet & SUS Yanıtları",
+                "Anonymized Item-Level Satisfaction & SUS Responses (Form Export)"
+              )}
+            </h2>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              {t(
+                lang,
+                "Yalnızca özet kart yerine her anonim katılımcının 4 alt ölçek (1–5) puanı, SUS skoru (/100), zaman damgası ve nitel yorumu eksiksiz listelenir.",
+                "Complete participant-level breakdown across all 4 Likert items (1–5), SUS score (/100), timestamp, and qualitative note—exportable as CSV."
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-900">
+              SUS Ort: {impactSummary.avgSus}/100 • ★ {impactSummary.avgSatisfaction}/5 (n = {satisfaction.length})
+            </span>
+            <button
+              type="button"
+              onClick={downloadSusItemLevelCsv}
+              className="no-print inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t(lang, "Item-Level SUS CSV İndir", "Export Item-Level SUS CSV")}
+            </button>
+          </div>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {satisfaction.slice(0, 6).map((item) => (
-            <div
-              key={item.id}
-              className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs space-y-2"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono font-bold text-slate-900">
-                  {item.participant_code}{" "}
-                  <span className="rounded bg-white px-1.5 py-0.5 font-sans text-[10px] font-semibold text-slate-600 border border-slate-200">
-                    {item.respondent_role === "student"
-                      ? t(lang, "Öğrenci", "Student")
-                      : t(lang, "Mentor", "Tutor")}
-                  </span>
-                </span>
-                <span className="font-mono text-[11px] font-bold text-teal-800">
-                  ★ {item.overall_rating}/5 • SUS {item.sus_score}
-                </span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-slate-700">
-                &ldquo;{item.feedback_note}&rdquo;
-              </p>
-            </div>
-          ))}
+        {/* Full Anonymized Item-Level Response Table */}
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                <th className="px-3 py-2.5">{t(lang, "Kod & Rol", "Code & Role")}</th>
+                <th className="px-2.5 py-2.5 text-center">{t(lang, "Özgüven (/5)", "Confidence (/5)")}</th>
+                <th className="px-2.5 py-2.5 text-center">{t(lang, "Hint Netlik (/5)", "Hint Clarity (/5)")}</th>
+                <th className="px-2.5 py-2.5 text-center">{t(lang, "Tahta (/5)", "Board (/5)")}</th>
+                <th className="px-2.5 py-2.5 text-center">{t(lang, "Genel (/5)", "Overall (/5)")}</th>
+                <th className="px-2.5 py-2.5 text-center">SUS (/100)</th>
+                <th className="px-3 py-2.5">{t(lang, "Tarih", "Date")}</th>
+                <th className="px-3 py-2.5">{t(lang, "Nitel Yorum (Anonim)", "Qualitative Note (Anon)")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-[11px]">
+              {satisfaction.map((item) => (
+                <tr key={item.id} className="hover:bg-slate-50/80">
+                  <td className="px-3 py-2.5 whitespace-nowrap">
+                    <span className="font-mono font-bold text-slate-900">
+                      {item.participant_code}
+                    </span>{" "}
+                    <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[9px] font-bold text-slate-600">
+                      {item.respondent_role === "student"
+                        ? t(lang, "ÖĞR", "STD")
+                        : t(lang, "MNT", "TUT")}
+                    </span>
+                  </td>
+                  <td className="px-2.5 py-2.5 text-center font-mono font-semibold text-slate-800">
+                    {item.confidence_rating}
+                  </td>
+                  <td className="px-2.5 py-2.5 text-center font-mono font-semibold text-slate-800">
+                    {item.clarity_rating}
+                  </td>
+                  <td className="px-2.5 py-2.5 text-center font-mono font-semibold text-slate-800">
+                    {item.whiteboard_rating}
+                  </td>
+                  <td className="px-2.5 py-2.5 text-center font-mono font-bold text-teal-800">
+                    {item.overall_rating}
+                  </td>
+                  <td className="px-2.5 py-2.5 text-center font-mono font-bold text-slate-900">
+                    {item.sus_score}
+                  </td>
+                  <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[10px] text-slate-500">
+                    {item.submitted_at.slice(0, 10)}
+                  </td>
+                  <td className="px-3 py-2.5 text-slate-700 leading-snug max-w-xs">
+                    &ldquo;{item.feedback_note}&rdquo;
+                  </td>
+                </tr>
+              ))}
+              {/* Summary Mean Row */}
+              <tr className="border-t-2 border-slate-200 bg-teal-50/50 font-bold text-slate-900">
+                <td className="px-3 py-2.5">
+                  {t(lang, `Ortalama (n = ${satisfaction.length})`, `Mean (n = ${satisfaction.length})`)}
+                </td>
+                <td className="px-2.5 py-2.5 text-center font-mono">
+                  {impactSummary.avgConfidence}
+                </td>
+                <td className="px-2.5 py-2.5 text-center font-mono">
+                  {impactSummary.avgClarity}
+                </td>
+                <td className="px-2.5 py-2.5 text-center font-mono">
+                  {impactSummary.avgWhiteboard}
+                </td>
+                <td className="px-2.5 py-2.5 text-center font-mono text-teal-800">
+                  {impactSummary.avgSatisfaction}
+                </td>
+                <td className="px-2.5 py-2.5 text-center font-mono text-teal-900">
+                  {impactSummary.avgSus}
+                </td>
+                <td colSpan={2} className="px-3 py-2.5 text-[10px] font-semibold text-emerald-800">
+                  Zero-PII • Designed in line with KVKK principles
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 

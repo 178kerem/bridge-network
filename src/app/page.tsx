@@ -154,25 +154,37 @@ const COMPARISON_ROWS = [
 export default function HomePage() {
   const { lang, setWireframeMode } = useAppContext();
   const [kpi, setKpi] = useState({
-    gainPoints: 25,
+    gainPoints: "24.6",
     attendanceRate: 86,
-    avgSatisfaction: "5.0",
+    avgSatisfaction: "4.8",
     questionCount: 7,
     consentCount: 7,
+    pairedCount: 7,
   });
 
   const refreshKpis = () => {
     const state = dbStore.getState();
-    const pre = state.assessments.filter((a) => a.test_type === "pretest");
-    const post = state.assessments.filter((a) => a.test_type === "posttest");
-    const preAvg =
-      pre.length > 0
-        ? (pre.reduce((s, a) => s + a.total_score / a.total_questions, 0) / pre.length) * 100
-        : 0;
-    const postAvg =
-      post.length > 0
-        ? (post.reduce((s, a) => s + a.total_score / a.total_questions, 0) / post.length) * 100
-        : 0;
+    const preMap = new Map(
+      state.assessments
+        .filter((a) => a.test_type === "pretest")
+        .map((a) => [a.student_code, Math.round((a.total_score / Math.max(1, a.total_questions)) * 100)])
+    );
+    const postMap = new Map(
+      state.assessments
+        .filter((a) => a.test_type === "posttest")
+        .map((a) => [a.student_code, Math.round((a.total_score / Math.max(1, a.total_questions)) * 100)])
+    );
+    const pairedGains: number[] = [];
+    preMap.forEach((prePct, code) => {
+      const postPct = postMap.get(code);
+      if (postPct !== undefined) {
+        pairedGains.push(postPct - prePct);
+      }
+    });
+    const avgGainStr =
+      pairedGains.length > 0
+        ? (pairedGains.reduce((s, g) => s + g, 0) / pairedGains.length).toFixed(1)
+        : "0.0";
 
     const totalSlots = state.attendance.length * 2;
     const attendedSlots = state.attendance.reduce(
@@ -192,11 +204,12 @@ export default function HomePage() {
         : "4.8";
 
     setKpi({
-      gainPoints: Math.round(postAvg - preAvg),
+      gainPoints: avgGainStr,
       attendanceRate: totalSlots > 0 ? Math.round((attendedSlots / totalSlots) * 100) : 0,
       avgSatisfaction: avgSat,
       questionCount: state.questions.length,
       consentCount: state.parental_consents.length,
+      pairedCount: pairedGains.length,
     });
   };
 
@@ -367,13 +380,17 @@ export default function HomePage() {
               <div className="rounded-lg bg-white p-2.5 border border-teal-100">
                 <div className="text-lg font-bold text-teal-700">+{kpi.gainPoints} puan</div>
                 <div className="text-[11px] text-slate-600">
-                  {t(lang, "Pre → Post (Hedef ≥+15)", "Pre → Post (Target ≥+15)")}
+                  {t(
+                    lang,
+                    `Ön Gözlem (n=${kpi.pairedCount}, kontrol grubu yok)`,
+                    `First Obs. (n=${kpi.pairedCount}, no control grp)`
+                  )}
                 </div>
               </div>
               <div className="rounded-lg bg-white p-2.5 border border-teal-100">
                 <div className="text-lg font-bold text-slate-900">%{kpi.attendanceRate}</div>
                 <div className="text-[11px] text-slate-600">
-                  {t(lang, "Katılım (Hedef ≥%75)", "Attendance (Target ≥75%)")}
+                  {t(lang, "W5–6 Katılım (W7: Planlandı)", "W5–6 Attendance (W7: Pending)")}
                 </div>
               </div>
               <div className="rounded-lg bg-white p-2.5 border border-teal-100">

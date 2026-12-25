@@ -35,6 +35,7 @@ import { createInitialDatabase, createMathQuestionSvg } from "./seed";
 import { getSupabaseClient, getSupabaseConfig } from "./supabase";
 
 const STORAGE_KEY = "kopru_agi_db_v5";
+const AUDIT_FIX_KEY = "kopru_agi_w6_audit_fix_v1";
 const AUTH_SESSION_KEY = "kopru_agi_auth_user_id";
 const CHANGE_EVENT = "kopru_agi_db_changed";
 
@@ -75,6 +76,64 @@ function readState(): DatabaseState {
       return name;
     };
 
+    let resolvedAttendance = Array.isArray(parsed.attendance)
+      ? parsed.attendance
+      : fallback.attendance;
+    let resolvedSatisfaction = Array.isArray(parsed.satisfaction)
+      ? parsed.satisfaction
+      : fallback.satisfaction;
+
+    // One-time non-destructive audit fix: clear placeholder Week 7 checkmarks & backfill missing STD-04..06 SUS items
+    if (!window.localStorage.getItem(AUDIT_FIX_KEY)) {
+      resolvedAttendance = resolvedAttendance.map((row) => ({
+        ...row,
+        week7_attended: false,
+      }));
+      const existingCodes = new Set(
+        resolvedSatisfaction.map((s) => s.participant_code)
+      );
+      const missingSeeds = fallback.satisfaction.filter(
+        (s) => !existingCodes.has(s.participant_code)
+      );
+      if (missingSeeds.length > 0) {
+        let maxId = resolvedSatisfaction.reduce((m, s) => Math.max(m, s.id), 0);
+        resolvedSatisfaction = [
+          ...resolvedSatisfaction,
+          ...missingSeeds.map((s) => ({ ...s, id: ++maxId })),
+        ];
+      }
+      const migrated: DatabaseState = {
+        ...fallback,
+        ...parsed,
+        version: 5,
+        accounts:
+          Array.isArray(parsed.accounts) && parsed.accounts.length > 0
+            ? parsed.accounts
+            : fallback.accounts,
+        live_sessions: Array.isArray(parsed.live_sessions)
+          ? parsed.live_sessions
+          : fallback.live_sessions,
+        notifications: Array.isArray(parsed.notifications)
+          ? parsed.notifications
+          : fallback.notifications,
+        attendance: resolvedAttendance,
+        satisfaction: resolvedSatisfaction,
+        questions: (parsed.questions ?? []).map((q) => ({
+          ...q,
+          owner_id: q.owner_id ?? `student-${q.student_code}`,
+          assigned_tutor: mapLegacyTutor(q.assigned_tutor),
+        })),
+        wallet_transactions: (parsed.wallet_transactions ?? []).map((tr) => ({
+          ...tr,
+          tutor_name: mapLegacyTutor(tr.tutor_name) ?? tr.tutor_name,
+        })),
+        question_boards: parsed.question_boards ?? {},
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+      window.localStorage.setItem(AUDIT_FIX_KEY, "done");
+      return migrated;
+    }
+
     return {
       ...fallback,
       ...parsed,
@@ -89,6 +148,8 @@ function readState(): DatabaseState {
       notifications: Array.isArray(parsed.notifications)
         ? parsed.notifications
         : fallback.notifications,
+      attendance: resolvedAttendance,
+      satisfaction: resolvedSatisfaction,
       questions: (parsed.questions ?? []).map((q) => ({
         ...q,
         owner_id: q.owner_id ?? `student-${q.student_code}`,

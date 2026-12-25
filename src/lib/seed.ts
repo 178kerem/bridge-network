@@ -624,18 +624,18 @@ const SEED_ASSESSMENTS: AssessmentSubmission[] = [
   },
 ];
 
-// Anonymized weekly attendance across the live pilot (Target >= 75%)
+// Anonymized weekly attendance across completed pilot weeks (Week 5–6; Week 7 pending as of Dec 18)
 const SEED_ATTENDANCE: AttendanceRecord[] = [
-  { student_code: "STD-01", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: true },
+  { student_code: "STD-01", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: false },
   { student_code: "STD-02", grade: "11. Sınıf", week5_attended: true, week6_attended: true, week7_attended: false },
-  { student_code: "STD-03", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: true },
-  { student_code: "STD-04", grade: "10. Sınıf", week5_attended: true, week6_attended: false, week7_attended: true },
-  { student_code: "STD-05", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: true },
-  { student_code: "STD-06", grade: "11. Sınıf", week5_attended: false, week6_attended: true, week7_attended: true },
-  { student_code: "STD-07", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: true },
+  { student_code: "STD-03", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: false },
+  { student_code: "STD-04", grade: "10. Sınıf", week5_attended: true, week6_attended: false, week7_attended: false },
+  { student_code: "STD-05", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: false },
+  { student_code: "STD-06", grade: "11. Sınıf", week5_attended: false, week6_attended: true, week7_attended: false },
+  { student_code: "STD-07", grade: "12. Sınıf / YKS", week5_attended: true, week6_attended: true, week7_attended: false },
 ];
 
-// Anonymized Satisfaction & SUS Usability feedback (Target >= 4.0 / 5.0)
+// Anonymized Item-Level Satisfaction & SUS Usability feedback (Target >= 4.0 / 5.0)
 const SEED_SATISFACTION: SatisfactionResponse[] = [
   {
     id: 1,
@@ -676,6 +676,42 @@ const SEED_SATISFACTION: SatisfactionResponse[] = [
   {
     id: 4,
     respondent_role: "student",
+    participant_code: "STD-04",
+    confidence_rating: 4,
+    clarity_rating: 4,
+    whiteboard_rating: 4,
+    overall_rating: 4,
+    sus_score: 78,
+    feedback_note: "Grafik okuma föyü faydalı oldu; telefon ekranında ilk başta biraz yakınlaştırma yapmam gerekti ama alışması kolay.",
+    submitted_at: "2026-12-16T19:30:00Z",
+  },
+  {
+    id: 5,
+    respondent_role: "student",
+    participant_code: "STD-05",
+    confidence_rating: 5,
+    clarity_rating: 5,
+    whiteboard_rating: 4,
+    overall_rating: 5,
+    sus_score: 86,
+    feedback_note: "Aynı gün gelen asenkron Hint-First kartı sayesinde cevaba hemen bakmadan kendi başıma polinomu kurabildim.",
+    submitted_at: "2026-12-16T20:10:00Z",
+  },
+  {
+    id: 6,
+    respondent_role: "student",
+    participant_code: "STD-06",
+    confidence_rating: 4,
+    clarity_rating: 5,
+    whiteboard_rating: 4,
+    overall_rating: 4,
+    sus_score: 82,
+    feedback_note: "Hafta sonu 25 dakikalık mikro-oturum deneme sınavımla çakışmadan parabol tepe noktasını oturtmamı sağladı.",
+    submitted_at: "2026-12-17T18:50:00Z",
+  },
+  {
+    id: 7,
+    respondent_role: "student",
     participant_code: "STD-07",
     confidence_rating: 5,
     clarity_rating: 4,
@@ -686,7 +722,7 @@ const SEED_SATISFACTION: SatisfactionResponse[] = [
     submitted_at: "2026-12-17T19:40:00Z",
   },
   {
-    id: 5,
+    id: 8,
     respondent_role: "tutor",
     participant_code: "TUT-01",
     confidence_rating: 5,
